@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.env
+
+# Node / Expo
+node_modules/
+.expo/
+dist/
+*.log
+
+# OS / Office temp files
+.DS_Store
+Thumbs.db
+~$*.docx
+~$*.pptx
