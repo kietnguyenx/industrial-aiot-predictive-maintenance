@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "author": "Thanh Vien 2 - IoT Predictive Maintenance",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 40, "left": 0, "attrs": {} },
+    {
+      "type": "board-ssd1306",
+      "id": "oled",
+      "top": -110,
+      "left": 180,
+      "attrs": { "i2cAddress": "0x3c" }
+    },
+    { "type": "board-mpu6050", "id": "mpu", "top": 40, "left": 210, "attrs": {} },
+    {
+      "type": "board-ds18b20",
+      "id": "temp",
+      "top": 186.58,
+      "left": 266.83,
+      "rotate": 90,
+      "attrs": { "temperature": "32" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_pullup",
+      "top": 138.35,
+      "left": 163.2,
+      "rotate": 270,
+      "attrs": { "value": "4700" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_green",
+      "top": -77.6,
+      "left": -142.6,
+      "rotate": 270,
+      "attrs": { "color": "green" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_yellow",
+      "top": -48.8,
+      "left": -142.6,
+      "rotate": 270,
+      "attrs": { "color": "yellow" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_red",
+      "top": -20,
+      "left": -142.6,
+      "rotate": 270,
+      "attrs": { "color": "red" }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz",
+      "top": 194.4,
+      "left": -324.6,
+      "rotate": 270,
+      "attrs": { "volume": "1" }
+    },
+    {
+      "type": "wokwi-relay-module",
+      "id": "relay",
+      "top": 277.8,
+      "left": -233.6,
+      "rotate": 180,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "pot1",
+      "top": 19.2,
+      "left": -327.2,
+      "rotate": 90,
+      "attrs": { "travelLength": "30" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "oled:GND", "esp:GND.1", "black", [] ],
+    [ "oled:VCC", "esp:3V3", "red", [] ],
+    [ "oled:SDA", "esp:21", "blue", [] ],
+    [ "oled:SCL", "esp:22", "yellow", [] ],
+    [ "mpu:GND", "esp:GND.1", "black", [] ],
+    [ "mpu:VCC", "esp:3V3", "red", [] ],
+    [ "mpu:SDA", "esp:21", "blue", [] ],
+    [ "mpu:SCL", "esp:22", "yellow", [] ],
+    [ "temp:GND", "esp:GND.2", "black", [] ],
+    [ "temp:VCC", "esp:3V3", "red", [] ],
+    [ "temp:DQ", "esp:4", "green", [] ],
+    [ "r_pullup:1", "esp:3V3", "red", [] ],
+    [ "r_pullup:2", "esp:4", "green", [] ],
+    [ "led_green:A", "esp:25", "green", [] ],
+    [ "led_green:C", "esp:GND.1", "black", [] ],
+    [ "led_yellow:A", "esp:26", "gold", [] ],
+    [ "led_yellow:C", "esp:GND.1", "black", [] ],
+    [ "led_red:A", "esp:27", "red", [] ],
+    [ "led_red:C", "esp:GND.1", "black", [] ],
+    [ "bz:1", "esp:14", "purple", [] ],
+    [ "bz:2", "esp:GND.1", "black", [] ],
+    [ "relay:VCC", "esp:5V", "red", [] ],
+    [ "relay:GND", "esp:GND.2", "black", [] ],
+    [ "relay:IN", "esp:12", "orange", [] ],
+    [ "pot1:VCC", "esp:3V3", "red", [ "v0" ] ],
+    [ "pot1:GND", "esp:GND.1", "black", [ "v-14", "h163.2" ] ],
+    [ "esp:34", "pot1:SIG", "green", [ "h0" ] ]
+  ],
+  "dependencies": {}
+}
