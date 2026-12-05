@@ -11,7 +11,7 @@
       "left": 180,
       "attrs": { "i2cAddress": "0x3c" }
     },
-    { "type": "board-mpu6050", "id": "mpu", "top": 40, "left": 210, "attrs": {} },
+    { "type": "wokwi-mpu6050", "id": "mpu", "top": 40, "left": 210, "attrs": {} },
     {
       "type": "board-ds18b20",
       "id": "temp",
