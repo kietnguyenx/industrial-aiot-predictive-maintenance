@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Dimensions,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   SafeAreaView,
@@ -46,7 +47,11 @@ function formatTime(iso?: string): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return d.toLocaleTimeString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 function formatDateTime(iso?: string): string {
@@ -71,7 +76,7 @@ function buildPoints(values: number[], width: number, height: number): string {
   return values
     .map((v, i) => {
       const x = values.length === 1 ? width / 2 : (i / (values.length - 1)) * width;
-      const y = height - ((v - min) / range) * (height - 16) - 8;
+      const y = height - ((v - min) / range) * (height - 18) - 9;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(" ");
@@ -194,6 +199,7 @@ export default function DashboardScreen() {
 
   const status: HealthStatus = latest?.status ?? "NORMAL";
   const accent = statusColor(status);
+  const relayOn = Boolean(latest?.relay_state);
   const chartValues =
     chartMetric === "vib"
       ? history.map((h) => h.vibration_rms)
@@ -205,11 +211,18 @@ export default function DashboardScreen() {
       {/* HEADER */}
       <View style={styles.header}>
         <View>
-          <Text style={styles.headerTitle}>AIoT Guard · {latest?.device_id ?? DEFAULT_DEVICE_ID}</Text>
+          <Text style={styles.headerTitle}>
+            AIoT Guard · {latest?.device_id ?? DEFAULT_DEVICE_ID}
+          </Text>
           <View style={styles.liveRow}>
-            <View style={[styles.liveDot, { backgroundColor: notice ? "#f59e0b" : "#16a34a" }]} />
+            <View
+              style={[
+                styles.liveDot,
+                { backgroundColor: notice ? "#f59e0b" : "#16a34a" },
+              ]}
+            />
             <Text style={styles.headerSub}>
-              {notice ? "Đang đồng bộ" : "Trực tuyến"} · Dual-Model + TreeSHAP
+              {notice ? "Đang đồng bộ" : "Trực tuyến"} · Dual-Model AI
             </Text>
           </View>
         </View>
@@ -224,10 +237,11 @@ export default function DashboardScreen() {
         </View>
       ) : null}
 
-      {/* MAIN CONTENT */}
+      {/* BODY */}
       <ScrollView
         style={styles.flex}
         contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -240,8 +254,8 @@ export default function DashboardScreen() {
       >
         {activeTab === "monitor" ? (
           <>
-            {/* HERO: HEALTH SCORE + DUAL-MODEL AI */}
-            <View style={styles.heroCard}>
+            {/* HERO: HEALTH SCORE & DUAL-MODEL METRICS */}
+            <View style={[styles.card, styles.heroCard]}>
               <View style={styles.heroLeft}>
                 <Text style={styles.microLabel}>HEALTH SCORE</Text>
                 <Text style={[styles.heroScore, { color: accent }]}>
@@ -283,42 +297,71 @@ export default function DashboardScreen() {
               </View>
             </View>
 
-            {/* SENSORS & RELAY */}
-            <View style={styles.tripleRow}>
-              <View style={styles.statCard}>
-                <Text style={styles.caption}>Nhiệt độ</Text>
-                <Text style={styles.statValue}>
-                  {latest ? `${latest.temperature.toFixed(1)}°C` : "--"}
+            {/* 2 BALANCED SENSOR CARDS */}
+            <View style={styles.pairRow}>
+              <View style={[styles.card, styles.sensorCard]}>
+                <Text style={styles.caption}>Nhiệt độ động cơ</Text>
+                <Text style={styles.sensorValue}>
+                  {latest ? `${latest.temperature.toFixed(1)} °C` : "--"}
                 </Text>
               </View>
-              <View style={styles.statCard}>
-                <Text style={styles.caption}>Độ rung</Text>
-                <Text style={styles.statValue}>
-                  {latest ? `${latest.vibration_rms.toFixed(2)}g` : "--"}
+              <View style={[styles.card, styles.sensorCard]}>
+                <Text style={styles.caption}>Độ rung RMS</Text>
+                <Text style={styles.sensorValue}>
+                  {latest ? `${latest.vibration_rms.toFixed(2)} g` : "--"}
                 </Text>
               </View>
-              <View style={styles.statCard}>
-                <Text style={styles.caption}>Relay</Text>
-                <Switch
-                  value={Boolean(latest?.relay_state)}
-                  disabled={submitting}
-                  onValueChange={handleRelayToggle}
-                />
+            </View>
+
+            {/* DEDICATED RELAY CONTROL BAR */}
+            <View style={[styles.card, styles.relayBar]}>
+              <View style={styles.relayInfo}>
+                <Text style={styles.cardTitle}>Nguồn thiết bị (Relay)</Text>
+                <View style={styles.liveRow}>
+                  <View
+                    style={[
+                      styles.liveDot,
+                      { backgroundColor: relayOn ? "#16a34a" : "#dc2626" },
+                    ]}
+                  />
+                  <Text style={styles.caption}>
+                    {relayOn ? "Đang cấp nguồn (ON)" : "Đã ngắt bảo vệ (OFF)"}
+                  </Text>
+                </View>
               </View>
+              <Switch
+                value={relayOn}
+                disabled={submitting}
+                onValueChange={handleRelayToggle}
+                trackColor={{ false: "#cbd5e1", true: "#93c5fd" }}
+                thumbColor={
+                  Platform.OS === "android"
+                    ? relayOn
+                      ? "#2563eb"
+                      : "#f8fafc"
+                    : undefined
+                }
+              />
             </View>
 
             {/* EXPLAINABLE AI (TREESHAP) */}
             <View style={styles.card}>
               <View style={styles.rowBetween}>
                 <Text style={styles.cardTitle}>Explainable AI (TreeSHAP)</Text>
-                <Text style={styles.caption}>Đóng góp rủi ro</Text>
+                <Text style={styles.caption}>Tỷ lệ nguyên nhân</Text>
               </View>
               <View style={styles.shapBar}>
                 <View
-                  style={[styles.shapVib, { flex: Math.max(1, latest?.vib_contribution_pct ?? 50) }]}
+                  style={[
+                    styles.shapVib,
+                    { flex: Math.max(1, latest?.vib_contribution_pct ?? 50) },
+                  ]}
                 />
                 <View
-                  style={[styles.shapTemp, { flex: Math.max(1, latest?.temp_contribution_pct ?? 50) }]}
+                  style={[
+                    styles.shapTemp,
+                    { flex: Math.max(1, latest?.temp_contribution_pct ?? 50) },
+                  ]}
                 />
               </View>
               <View style={styles.rowBetween}>
@@ -343,28 +386,42 @@ export default function DashboardScreen() {
                     style={[styles.segBtn, chartMetric === "vib" && styles.segActive]}
                     onPress={() => setChartMetric("vib")}
                   >
-                    <Text style={[styles.segText, chartMetric === "vib" && styles.segTextActive]}>
-                      Rung
+                    <Text
+                      style={[
+                        styles.segText,
+                        chartMetric === "vib" && styles.segTextActive,
+                      ]}
+                    >
+                      Rung (g)
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.segBtn, chartMetric === "temp" && styles.segActive]}
                     onPress={() => setChartMetric("temp")}
                   >
-                    <Text style={[styles.segText, chartMetric === "temp" && styles.segTextActive]}>
-                      Nhiệt
+                    <Text
+                      style={[
+                        styles.segText,
+                        chartMetric === "temp" && styles.segTextActive,
+                      ]}
+                    >
+                      Nhiệt (°C)
                     </Text>
                   </TouchableOpacity>
                 </View>
               </View>
-              <Svg width={CHART_WIDTH} height={80}>
-                <Polyline
-                  fill="none"
-                  stroke={chartMetric === "vib" ? "#2563eb" : "#ef4444"}
-                  strokeWidth="2.5"
-                  points={buildPoints(chartValues, CHART_WIDTH, 80)}
-                />
-              </Svg>
+              <View style={styles.chartBox}>
+                <Svg width={CHART_WIDTH} height={82}>
+                  <Polyline
+                    fill="none"
+                    stroke={chartMetric === "vib" ? "#2563eb" : "#ef4444"}
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={buildPoints(chartValues, CHART_WIDTH, 82)}
+                  />
+                </Svg>
+              </View>
             </View>
           </>
         ) : (
@@ -431,7 +488,12 @@ export default function DashboardScreen() {
                     { borderLeftColor: statusColor(simResult.status) },
                   ]}
                 >
-                  <Text style={[styles.boldSmall, { color: statusColor(simResult.status) }]}>
+                  <Text
+                    style={[
+                      styles.boldSmall,
+                      { color: statusColor(simResult.status) },
+                    ]}
+                  >
                     {simResult.status} · Health {simResult.health_score}% · Risk{" "}
                     {simResult.failure_probability.toFixed(1)}%
                   </Text>
@@ -450,7 +512,8 @@ export default function DashboardScreen() {
               <Text style={styles.cardTitle}>Bảo trì & Khôi phục Relay</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Ghi chú bảo trì..."
+                placeholder="Ghi chú kiểm tra / bảo trì..."
+                placeholderTextColor="#94a3b8"
                 value={note}
                 onChangeText={setNote}
               />
@@ -465,11 +528,11 @@ export default function DashboardScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* ALERTS LOG WITH TAP-TO-VIEW FULL DETAIL */}
+            {/* ALERTS LOG WITH TAP-TO-VIEW MODAL */}
             <View style={styles.card}>
               <View style={styles.rowBetween}>
                 <Text style={styles.cardTitle}>Nhật ký sự cố ({alerts.length})</Text>
-                <Text style={styles.caption}>Chạm để xem chi tiết</Text>
+                <Text style={styles.caption}>Chạm để xem đầy đủ</Text>
               </View>
               {alerts.length === 0 ? (
                 <Text style={styles.caption}>Chưa ghi nhận sự cố nào.</Text>
@@ -489,7 +552,9 @@ export default function DashboardScreen() {
                             { backgroundColor: statusColor(a.status) },
                           ]}
                         />
-                        <Text style={[styles.boldSmall, { color: statusColor(a.status) }]}>
+                        <Text
+                          style={[styles.boldSmall, { color: statusColor(a.status) }]}
+                        >
                           {a.status}
                         </Text>
                         <Text style={styles.caption}>· {formatTime(a.created_at)}</Text>
@@ -520,7 +585,12 @@ export default function DashboardScreen() {
           style={[styles.tabItem, activeTab === "monitor" && styles.tabActive]}
           onPress={() => setActiveTab("monitor")}
         >
-          <Text style={[styles.tabLabel, activeTab === "monitor" && styles.tabLabelActive]}>
+          <Text
+            style={[
+              styles.tabLabel,
+              activeTab === "monitor" && styles.tabLabelActive,
+            ]}
+          >
             Giám sát
           </Text>
         </TouchableOpacity>
@@ -530,7 +600,9 @@ export default function DashboardScreen() {
           onPress={() => setActiveTab("ai")}
         >
           <View style={styles.tabTitleRow}>
-            <Text style={[styles.tabLabel, activeTab === "ai" && styles.tabLabelActive]}>
+            <Text
+              style={[styles.tabLabel, activeTab === "ai" && styles.tabLabelActive]}
+            >
               AI & Sự cố
             </Text>
             {unresolvedCount > 0 ? (
@@ -544,15 +616,19 @@ export default function DashboardScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* ALERT FULL DETAIL MODAL */}
+      {/* ALERT DETAIL BOTTOM SHEET MODAL */}
       <Modal
         visible={Boolean(selectedAlert)}
         transparent
         animationType="slide"
         onRequestClose={() => setSelectedAlert(null)}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setSelectedAlert(null)}>
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setSelectedAlert(null)}
+        >
           <Pressable style={styles.modalSheet} onPress={() => {}}>
+            <View style={styles.sheetHandle} />
             {selectedAlert ? (
               <>
                 <View style={styles.rowBetween}>
@@ -569,17 +645,23 @@ export default function DashboardScreen() {
                   </Text>
                 </View>
 
-                <Text style={styles.modalTitle}>Chi tiết cảnh báo & Khuyến nghị XAI</Text>
+                <Text style={styles.modalTitle}>
+                  Chi tiết cảnh báo & Khuyến nghị XAI
+                </Text>
                 <ScrollView style={styles.modalBodyScroll}>
                   <Text style={styles.modalBodyText}>{selectedAlert.message}</Text>
                 </ScrollView>
 
-                <View style={styles.rowBetween}>
-                  <Text style={styles.caption}>Thiết bị: {selectedAlert.device_id}</Text>
+                <View style={styles.modalMetaBox}>
+                  <Text style={styles.caption}>
+                    Thiết bị: {selectedAlert.device_id}
+                  </Text>
                   <Text
                     style={[
                       styles.boldSmall,
-                      { color: selectedAlert.acknowledged ? "#16a34a" : "#dc2626" },
+                      {
+                        color: selectedAlert.acknowledged ? "#16a34a" : "#dc2626",
+                      },
                     ]}
                   >
                     {selectedAlert.acknowledged ? "Đã xử lý bảo trì" : "Chưa xử lý"}
@@ -601,6 +683,18 @@ export default function DashboardScreen() {
   );
 }
 
+const cardShadow = Platform.select({
+  ios: {
+    shadowColor: "#0f172a",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+  },
+  android: {
+    elevation: 2,
+  },
+});
+
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: "#f1f5f9" },
   flex: { flex: 1 },
@@ -621,61 +715,82 @@ const styles = StyleSheet.create({
   liveRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 },
   liveDot: { width: 7, height: 7, borderRadius: 999 },
   headerSub: { fontSize: 11, color: "#64748b", fontWeight: "600" },
-  badge: { paddingHorizontal: 11, paddingVertical: 4, borderRadius: 999 },
+  badge: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999 },
   badgeText: { color: "#ffffff", fontWeight: "800", fontSize: 11 },
 
   noticeBar: {
     backgroundColor: "#eff6ff",
     paddingHorizontal: 16,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: "#bfdbfe",
   },
   noticeText: { fontSize: 12, color: "#1d4ed8", fontWeight: "500" },
-  content: { padding: 14, gap: 12, paddingBottom: 20 },
-
-  heroCard: {
-    flexDirection: "row",
-    backgroundColor: "#ffffff",
-    borderRadius: 14,
-    padding: 14,
-    alignItems: "center",
-    elevation: 1,
-  },
-  heroLeft: { width: "38%", alignItems: "center" },
-  microLabel: { fontSize: 10, fontWeight: "700", color: "#64748b", letterSpacing: 0.6 },
-  heroScore: { fontSize: 32, fontWeight: "800", marginVertical: 2 },
-  divider: { width: 1, height: "85%", backgroundColor: "#e2e8f0", marginHorizontal: 12 },
-  heroRight: { flex: 1, gap: 6 },
-  track: { height: 7, backgroundColor: "#e2e8f0", borderRadius: 999, overflow: "hidden" },
-  fill: { height: "100%", borderRadius: 999 },
-
-  tripleRow: { flexDirection: "row", gap: 8 },
-  statCard: {
-    flex: 1,
-    backgroundColor: "#ffffff",
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    elevation: 1,
-  },
-  statValue: { fontSize: 16, fontWeight: "800", color: "#0f172a" },
+  content: { padding: 14, gap: 12, paddingBottom: 24 },
 
   card: {
     backgroundColor: "#ffffff",
     borderRadius: 14,
     padding: 14,
     gap: 8,
-    elevation: 1,
+    ...cardShadow,
   },
   cardTitle: { fontSize: 14, fontWeight: "700", color: "#0f172a" },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  caption: { fontSize: 11, color: "#64748b" },
+  rowBetween: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  caption: { fontSize: 11.5, color: "#64748b" },
   boldSmall: { fontSize: 12, fontWeight: "700" },
   bodyText: { fontSize: 12.5, color: "#334155", lineHeight: 18 },
+
+  heroCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 0,
+  },
+  heroLeft: { width: "38%", alignItems: "center" },
+  microLabel: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#64748b",
+    letterSpacing: 0.6,
+  },
+  heroScore: { fontSize: 34, fontWeight: "800", marginVertical: 2 },
+  divider: {
+    width: 1,
+    height: 68,
+    backgroundColor: "#e2e8f0",
+    marginHorizontal: 12,
+  },
+  heroRight: { flex: 1, gap: 7 },
+  track: {
+    height: 7,
+    backgroundColor: "#e2e8f0",
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  fill: { height: "100%", borderRadius: 999 },
+
+  pairRow: { flexDirection: "row", gap: 10 },
+  sensorCard: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 14,
+    gap: 4,
+  },
+  sensorValue: { fontSize: 20, fontWeight: "800", color: "#0f172a" },
+
+  relayBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 12,
+    gap: 12,
+  },
+  relayInfo: { flex: 1 },
 
   shapBar: {
     flexDirection: "row",
@@ -687,51 +802,58 @@ const styles = StyleSheet.create({
   shapVib: { backgroundColor: "#2563eb" },
   shapTemp: { backgroundColor: "#ea580c" },
 
-  segment: { flexDirection: "row", backgroundColor: "#f1f5f9", borderRadius: 8, padding: 2 },
-  segBtn: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 6 },
+  segment: {
+    flexDirection: "row",
+    backgroundColor: "#f1f5f9",
+    borderRadius: 8,
+    padding: 2,
+  },
+  segBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
   segActive: { backgroundColor: "#ffffff" },
   segText: { fontSize: 11, color: "#64748b", fontWeight: "600" },
   segTextActive: { color: "#0f172a" },
+  chartBox: { alignItems: "center", paddingTop: 2 },
 
   presetRow: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
   chip: {
     backgroundColor: "#f5f3ff",
     borderWidth: 1,
     borderColor: "#ddd6fe",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 999,
   },
-  chipText: { fontSize: 11, fontWeight: "700", color: "#6d28d9" },
+  chipText: { fontSize: 11.5, fontWeight: "700", color: "#6d28d9" },
   inputRow: { flexDirection: "row", gap: 10 },
   input: {
     borderWidth: 1,
     borderColor: "#cbd5e1",
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 13,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    color: "#0f172a",
     backgroundColor: "#f8fafc",
     marginTop: 4,
   },
   btnPurple: {
     backgroundColor: "#7c3aed",
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 10,
     alignItems: "center",
   },
   btnBlue: {
     backgroundColor: "#2563eb",
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 10,
     alignItems: "center",
   },
   disabled: { opacity: 0.6 },
-  btnText: { color: "#ffffff", fontWeight: "700", fontSize: 13 },
+  btnText: { color: "#ffffff", fontWeight: "700", fontSize: 13.5 },
   resultBox: {
     backgroundColor: "#f8fafc",
     borderLeftWidth: 4,
-    padding: 10,
+    padding: 11,
     borderRadius: 8,
     gap: 4,
   },
@@ -745,14 +867,15 @@ const styles = StyleSheet.create({
   },
   alertMetaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   alertDot: { width: 7, height: 7, borderRadius: 999 },
-  statusTag: { fontSize: 11, fontWeight: "700" },
+  statusTag: { fontSize: 11.5, fontWeight: "700" },
 
   tabBar: {
     flexDirection: "row",
     backgroundColor: "#ffffff",
     borderTopWidth: 1,
     borderTopColor: "#e2e8f0",
-    paddingVertical: 10,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === "ios" ? 12 : 10,
     paddingHorizontal: 16,
     gap: 10,
   },
@@ -760,12 +883,12 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 9,
+    paddingVertical: 10,
     borderRadius: 10,
   },
   tabActive: { backgroundColor: "#eff6ff" },
   tabTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  tabLabel: { fontSize: 13, fontWeight: "700", color: "#64748b" },
+  tabLabel: { fontSize: 13.5, fontWeight: "700", color: "#64748b" },
   tabLabelActive: { color: "#2563eb", fontWeight: "800" },
   tabBadge: {
     backgroundColor: "#dc2626",
@@ -785,13 +908,32 @@ const styles = StyleSheet.create({
   },
   modalSheet: {
     backgroundColor: "#ffffff",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === "ios" ? 28 : 20,
     gap: 12,
     maxHeight: "75%",
   },
-  modalTitle: { fontSize: 15, fontWeight: "800", color: "#0f172a" },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: "#cbd5e1",
+    alignSelf: "center",
+    marginBottom: 4,
+  },
+  modalTitle: { fontSize: 15.5, fontWeight: "800", color: "#0f172a" },
   modalBodyScroll: { maxHeight: 240 },
   modalBodyText: { fontSize: 14, color: "#1e293b", lineHeight: 22 },
+  modalMetaBox: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#f8fafc",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
 });
