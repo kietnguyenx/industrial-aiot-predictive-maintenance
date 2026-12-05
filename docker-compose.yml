@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: aiot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aiot_user
+      POSTGRES_PASSWORD: aiot_password
+      POSTGRES_DB: aiot_pdm
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aiot_user -d aiot_pdm"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aiot-backend-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://aiot_user:aiot_password@db:5432/aiot_pdm}
+      MODEL_PATH: ../ml-model/models/dual_model_bundle.joblib
+      PORT: 8000
+    ports:
+      - "8000:8000"
+
+volumes:
+  pgdata:

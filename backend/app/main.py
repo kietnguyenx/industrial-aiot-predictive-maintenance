@@ -6,7 +6,15 @@ from sqlalchemy.orm import Session
 
 from .database import Base, engine, get_db
 from .models import TelemetryLog, IncidentAlert
-from .schemas import TelemetryIn, TelemetryAck, TelemetryOut, AlertOut, RelayControlIn
+from .schemas import (
+    TelemetryIn,
+    TelemetryAck,
+    TelemetryOut,
+    AlertOut,
+    RelayControlIn,
+    SimulateIn,
+    SimulateOut,
+)
 from .ml_service import PredictiveMaintenanceAI
 
 # Tự động tạo 2 bảng trên Neon PostgreSQL nếu chưa có
@@ -115,6 +123,13 @@ async def receive_telemetry(data: TelemetryIn, db: Session = Depends(get_db)):
         "relay_state": log.relay_state,
         "recommendation": log.recommendation,
         "timestamp": log.created_at.isoformat(),
+        "failure_probability": result["failure_probability"],
+        "xgb_probability": result["xgb_probability"],
+        "anomaly_score": result["anomaly_score"],
+        "is_anomaly": result["is_anomaly"],
+        "vib_contribution_pct": result["vib_contribution_pct"],
+        "temp_contribution_pct": result["temp_contribution_pct"],
+        "trend_status": result["trend_status"],
     })
 
     return TelemetryAck(
@@ -124,7 +139,7 @@ async def receive_telemetry(data: TelemetryIn, db: Session = Depends(get_db)):
     )
 
 
-# API 2: Mobile App lấy thông số mới nhất
+# API 2: Mobile App lấy thông số mới nhất (kèm phân tích Dual-Model AI & XAI)
 @app.get("/api/v1/telemetry/latest", response_model=TelemetryOut)
 def get_latest_telemetry(device_id: str = "motor_01", db: Session = Depends(get_db)):
     log = (
@@ -135,6 +150,11 @@ def get_latest_telemetry(device_id: str = "motor_01", db: Session = Depends(get_
     )
     if not log:
         raise HTTPException(status_code=404, detail="Chưa có dữ liệu từ thiết bị này.")
+
+    # Tính thông số AI chi tiết (không ghi đè Sliding Window)
+    ai_detail = ai_engine.predict(
+        device_id, log.temperature, log.vibration_rms, update_window=False
+    )
     return TelemetryOut(
         device_id=log.device_id,
         temperature=log.temperature,
@@ -144,6 +164,13 @@ def get_latest_telemetry(device_id: str = "motor_01", db: Session = Depends(get_
         relay_state=relay_states.get(device_id, log.relay_state),
         recommendation=log.recommendation,
         timestamp=log.created_at,
+        failure_probability=ai_detail["failure_probability"],
+        xgb_probability=ai_detail["xgb_probability"],
+        anomaly_score=ai_detail["anomaly_score"],
+        is_anomaly=ai_detail["is_anomaly"],
+        vib_contribution_pct=ai_detail["vib_contribution_pct"],
+        temp_contribution_pct=ai_detail["temp_contribution_pct"],
+        trend_status=ai_detail["trend_status"],
     )
 
 
@@ -222,6 +249,25 @@ def control_relay(cmd: RelayControlIn, db: Session = Depends(get_db)):
         else "Đã ngắt Relay thủ công.",
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# API 6: What-If AI Simulator (Giả lập dự đoán sự cố ngay trên App, không lưu DB / không ngắt Relay)
+@app.post("/api/v1/predict/simulate", response_model=SimulateOut)
+def simulate_prediction(req: SimulateIn):
+    res = ai_engine.predict(
+        "__simulator__", req.temperature, req.vibration_rms, update_window=False
+    )
+    return SimulateOut(
+        status=res["status"],
+        health_score=res["health_score"],
+        failure_probability=res["failure_probability"],
+        xgb_probability=res["xgb_probability"],
+        anomaly_score=res["anomaly_score"],
+        is_anomaly=res["is_anomaly"],
+        vib_contribution_pct=res["vib_contribution_pct"],
+        temp_contribution_pct=res["temp_contribution_pct"],
+        recommendation=res["recommendation"],
+    )
 
 
 # WebSocket Real-time cho Mobile App

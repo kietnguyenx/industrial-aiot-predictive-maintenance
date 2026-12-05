@@ -12,9 +12,22 @@ import {
   View,
 } from "react-native";
 import Svg, { Polyline } from "react-native-svg";
-import { controlRelay, getAlerts, getLatestTelemetry, getTelemetryHistory, USE_MOCK } from "../services/api";
+import {
+  controlRelay,
+  getAlerts,
+  getLatestTelemetry,
+  getTelemetryHistory,
+  simulatePrediction,
+  USE_MOCK,
+} from "../services/api";
 import { DEFAULT_DEVICE_ID } from "../services/mockData";
-import { AlertItem, HealthStatus, TelemetryLatest, TelemetryPoint } from "../types/telemetry";
+import {
+  AlertItem,
+  HealthStatus,
+  SimulateResult,
+  TelemetryLatest,
+  TelemetryPoint,
+} from "../types/telemetry";
 
 function statusColor(status: HealthStatus): string {
   if (status === "NORMAL") return "#16a34a";
@@ -45,6 +58,12 @@ export default function DashboardScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // State cho What-If AI Simulator
+  const [simTemp, setSimTemp] = useState("58");
+  const [simVib, setSimVib] = useState("1.4");
+  const [simLoading, setSimLoading] = useState(false);
+  const [simResult, setSimResult] = useState<SimulateResult | null>(null);
 
   const loadAll = useCallback(async () => {
     try {
@@ -105,6 +124,27 @@ export default function DashboardScreen() {
     }
   };
 
+  const handleRunSimulation = async (overrideTemp?: number, overrideVib?: number) => {
+    const t = overrideTemp ?? parseFloat(simTemp.replace(",", "."));
+    const v = overrideVib ?? parseFloat(simVib.replace(",", "."));
+    if (Number.isNaN(t) || Number.isNaN(v) || v < 0) {
+      setErrorMsg("Vui lòng nhập Nhiệt độ và Độ rung (>= 0) hợp lệ để giả lập AI.");
+      return;
+    }
+    if (overrideTemp !== undefined) setSimTemp(String(overrideTemp));
+    if (overrideVib !== undefined) setSimVib(String(overrideVib));
+    setSimLoading(true);
+    try {
+      setErrorMsg(null);
+      const res = await simulatePrediction(t, v);
+      setSimResult(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Chạy giả lập AI thất bại");
+    } finally {
+      setSimLoading(false);
+    }
+  };
+
   if (loading && !latest) {
     return (
       <SafeAreaView style={styles.center}>
@@ -160,7 +200,80 @@ export default function DashboardScreen() {
         </View>
 
         <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Khuyến nghị vận hành</Text>
+          <Text style={styles.sectionTitle}>Phân tích AI & Dự đoán hư hỏng (Dual-Model + XAI)</Text>
+
+          <View style={styles.aiRow}>
+            <Text style={styles.smallLabel}>Nguy cơ hư hỏng (XGBoost)</Text>
+            <Text style={[styles.aiMetricValue, { color: badgeColor }]}>
+              {(latest?.failure_probability ?? 0).toFixed(1)}%
+            </Text>
+          </View>
+          <View style={styles.progressTrack}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${Math.min(100, Math.max(2, latest?.failure_probability ?? 0))}%`,
+                  backgroundColor: badgeColor,
+                },
+              ]}
+            />
+          </View>
+
+          <View style={styles.aiRow}>
+            <Text style={styles.smallLabel}>Phát hiện bất thường (Isolation Forest)</Text>
+            <View
+              style={[
+                styles.miniBadge,
+                { backgroundColor: latest?.is_anomaly ? "#fee2e2" : "#dcfce7" },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.miniBadgeText,
+                  { color: latest?.is_anomaly ? "#b91c1c" : "#15803d" },
+                ]}
+              >
+                {latest?.is_anomaly ? "Phát hiện bất thường" : "Bình thường"} (
+                {(latest?.anomaly_score ?? 0).toFixed(2)})
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.aiRow}>
+            <Text style={styles.smallLabel}>Xu hướng chuỗi thời gian (Sliding Window)</Text>
+            <Text style={styles.trendText}>{latest?.trend_status ?? "Ổn định"}</Text>
+          </View>
+
+          <Text style={styles.smallLabel}>
+            Explainable AI (TreeSHAP) — Tỷ lệ nguyên nhân gây rủi ro:
+          </Text>
+          <View style={styles.shapBar}>
+            <View
+              style={[
+                styles.shapVib,
+                { flex: Math.max(1, latest?.vib_contribution_pct ?? 50) },
+              ]}
+            />
+            <View
+              style={[
+                styles.shapTemp,
+                { flex: Math.max(1, latest?.temp_contribution_pct ?? 50) },
+              ]}
+            />
+          </View>
+          <View style={styles.aiRow}>
+            <Text style={[styles.legendText, { color: "#2563eb", fontWeight: "700" }]}>
+              ● Rung động: {latest?.vib_contribution_pct ?? 50}%
+            </Text>
+            <Text style={[styles.legendText, { color: "#ea580c", fontWeight: "700" }]}>
+              ● Nhiệt độ: {latest?.temp_contribution_pct ?? 50}%
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Khuyến nghị vận hành (XAI)</Text>
           <Text style={styles.bodyText}>{latest?.recommendation ?? "Chưa có khuyến nghị."}</Text>
           <Text style={styles.legendText}>
             Ngưỡng Health Score: NORMAL (75–100%) · WARNING (40–74%) · DANGER (0–39%)
@@ -214,6 +327,84 @@ export default function DashboardScreen() {
               {submitting ? "Đang gửi..." : "Xác nhận bảo trì & ghi nhận"}
             </Text>
           </TouchableOpacity>
+        </View>
+
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Thử nghiệm dự đoán AI (What-If Simulator)</Text>
+          <Text style={styles.legendText}>
+            Nhập thử thông số bất kỳ để kiểm chứng mô hình ML mà không ảnh hưởng thiết bị thật.
+          </Text>
+          <View style={styles.presetRow}>
+            <TouchableOpacity
+              style={styles.presetChip}
+              onPress={() => handleRunSimulation(32, 0.3)}
+            >
+              <Text style={styles.presetText}>Bình thường</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.presetChip}
+              onPress={() => handleRunSimulation(40, 1.4)}
+            >
+              <Text style={styles.presetText}>Rung bất thường</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.presetChip}
+              onPress={() => handleRunSimulation(76, 2.4)}
+            >
+              <Text style={styles.presetText}>Quá nhiệt + Rung</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.simInputRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.smallLabel}>Nhiệt độ (°C)</Text>
+              <TextInput
+                style={styles.input}
+                keyboardType="decimal-pad"
+                value={simTemp}
+                onChangeText={setSimTemp}
+                placeholder="VD: 58"
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.smallLabel}>Độ rung (g)</Text>
+              <TextInput
+                style={styles.input}
+                keyboardType="decimal-pad"
+                value={simVib}
+                onChangeText={setSimVib}
+                placeholder="VD: 1.4"
+              />
+            </View>
+          </View>
+          <TouchableOpacity
+            style={[styles.simButton, simLoading && styles.buttonDisabled]}
+            disabled={simLoading}
+            onPress={() => handleRunSimulation()}
+          >
+            <Text style={styles.buttonText}>
+              {simLoading ? "Đang chạy Dual-Model AI..." : "Chạy thử dự đoán AI"}
+            </Text>
+          </TouchableOpacity>
+
+          {simResult ? (
+            <View
+              style={[
+                styles.simResultBox,
+                { borderLeftColor: statusColor(simResult.status) },
+              ]}
+            >
+              <Text style={[styles.alertTag, { color: statusColor(simResult.status) }]}>
+                Kết quả AI: {simResult.status} · Health Score: {simResult.health_score}% · Nguy cơ:{" "}
+                {simResult.failure_probability.toFixed(1)}%
+              </Text>
+              <Text style={styles.legendText}>
+                Isolation Forest: {simResult.is_anomaly ? "Bất thường" : "Bình thường"} (
+                {simResult.anomaly_score.toFixed(2)}) | TreeSHAP: Rung {simResult.vib_contribution_pct}% · Nhiệt{" "}
+                {simResult.temp_contribution_pct}%
+              </Text>
+              <Text style={styles.bodyText}>{simResult.recommendation}</Text>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.sectionCard}>
@@ -283,4 +474,49 @@ const styles = StyleSheet.create({
   buttonText: { color: "#ffffff", fontWeight: "600", fontSize: 14 },
   alertItem: { borderTopWidth: 1, borderTopColor: "#e5e7eb", paddingTop: 8, gap: 2 },
   alertTag: { fontSize: 12, fontWeight: "700" },
+  aiRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  aiMetricValue: { fontSize: 15, fontWeight: "700" },
+  progressTrack: {
+    height: 10,
+    backgroundColor: "#e5e7eb",
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  progressFill: { height: "100%", borderRadius: 999 },
+  miniBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  miniBadgeText: { fontSize: 11, fontWeight: "700" },
+  trendText: { fontSize: 12, fontWeight: "700", color: "#1f2937" },
+  shapBar: {
+    flexDirection: "row",
+    height: 12,
+    borderRadius: 999,
+    overflow: "hidden",
+    backgroundColor: "#e5e7eb",
+  },
+  shapVib: { backgroundColor: "#2563eb" },
+  shapTemp: { backgroundColor: "#ea580c" },
+  presetRow: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
+  presetChip: {
+    backgroundColor: "#eff6ff",
+    borderWidth: 1,
+    borderColor: "#bfdbfe",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  presetText: { fontSize: 11, fontWeight: "600", color: "#1d4ed8" },
+  simInputRow: { flexDirection: "row", gap: 10 },
+  simButton: {
+    backgroundColor: "#7c3aed",
+    paddingVertical: 11,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  simResultBox: {
+    backgroundColor: "#f9fafb",
+    borderLeftWidth: 4,
+    padding: 10,
+    borderRadius: 6,
+    gap: 4,
+  },
 });

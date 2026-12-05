@@ -47,11 +47,8 @@ class PredictiveMaintenanceAI:
 
     def _explain_with_shap(
         self, X_scaled: np.ndarray, temperature: float, vibration_rms: float, status: str, trend_note: str
-    ) -> str:
+    ) -> tuple:
         """Explainable AI: Tính % đóng góp của Rung động và Nhiệt độ vào quyết định cảnh báo."""
-        if status == "NORMAL":
-            return "Thiết bị đang vận hành ổn định trong ngưỡng an toàn."
-
         # Tính giá trị SHAP chính xác bằng native TreeSHAP (pred_contribs=True)
         dmat = xgb.DMatrix(X_scaled)
         contribs = self.booster.predict(dmat, pred_contribs=True)[0]
@@ -71,6 +68,9 @@ class PredictiveMaintenanceAI:
         vib_pct = int(round((vib_weight / total) * 100))
         temp_pct = 100 - vib_pct
 
+        if status == "NORMAL":
+            return "Thiết bị đang vận hành ổn định trong ngưỡng an toàn.", vib_pct, temp_pct
+
         if vib_pct >= 60:
             action = "Kiểm tra lệch trục, lỏng ốc chân đế hoặc mòn ổ bi."
         elif temp_pct >= 60:
@@ -79,26 +79,33 @@ class PredictiveMaintenanceAI:
             action = "Cả rung động và nhiệt độ đều tăng cao — Cần dừng máy kiểm tra toàn diện."
 
         prefix = "NGUY HIỂM" if status == "DANGER" else "CẢNH BÁO SỚM"
-        return (
+        rec = (
             f"{prefix} (XAI: Rung động {vib_pct}%, Nhiệt độ {temp_pct}%). "
             f"{action}{trend_note}"
         )
+        return rec, vib_pct, temp_pct
 
-    def predict(self, device_id: str, temperature: float, vibration_rms: float) -> Dict[str, Any]:
+    def predict(
+        self, device_id: str, temperature: float, vibration_rms: float, update_window: bool = True
+    ) -> Dict[str, Any]:
         # 1. Cập nhật Sliding Window (5 mẫu gần nhất) & tính xu hướng tăng (Trend)
-        if device_id not in self.windows:
-            self.windows[device_id] = deque(maxlen=5)
-        self.windows[device_id].append((temperature, vibration_rms))
+        if update_window:
+            if device_id not in self.windows:
+                self.windows[device_id] = deque(maxlen=5)
+            self.windows[device_id].append((temperature, vibration_rms))
 
         trend_penalty = 0.0
         trend_note = ""
-        if len(self.windows[device_id]) >= 3:
-            first_t, first_v = self.windows[device_id][0]
+        trend_status = "Ổn định"
+        window = self.windows.get(device_id)
+        if window and len(window) >= 3:
+            first_t, first_v = window[0]
             delta_t = temperature - first_t
             delta_v = vibration_rms - first_v
             if delta_t >= 8.0 or delta_v >= 0.6:
                 trend_penalty = 0.08
                 trend_note = " [Xu hướng: Thông số đang tăng nhanh bất thường]"
+                trend_status = "Tăng nhanh bất thường"
 
         # 2. Chạy Dual-Model Inference
         X_raw = self._map_sensor_to_features(temperature, vibration_rms)
@@ -135,7 +142,7 @@ class PredictiveMaintenanceAI:
         else:
             status = "DANGER"
 
-        recommendation = self._explain_with_shap(
+        recommendation, vib_pct, temp_pct = self._explain_with_shap(
             X_scaled, temperature, vibration_rms, status, trend_note
         )
 
@@ -143,4 +150,11 @@ class PredictiveMaintenanceAI:
             "status": status,
             "health_score": health_score,
             "recommendation": recommendation,
+            "failure_probability": round(combined_risk * 100.0, 1),
+            "xgb_probability": round(xgb_prob * 100.0, 1),
+            "anomaly_score": round(iso_risk, 2),
+            "is_anomaly": bool(iso_risk >= 0.55 or status != "NORMAL"),
+            "vib_contribution_pct": vib_pct,
+            "temp_contribution_pct": temp_pct,
+            "trend_status": trend_status,
         }

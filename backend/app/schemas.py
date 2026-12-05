@@ -27,6 +27,14 @@ class TelemetryOut(BaseModel):
     relay_state: bool
     recommendation: str
     timestamp: datetime
+    # Thông số AI & Explainable AI (XAI) hiển thị trực quan trên App
+    failure_probability: float = 0.0
+    xgb_probability: float = 0.0
+    anomaly_score: float = 0.0
+    is_anomaly: bool = False
+    vib_contribution_pct: int = 50
+    temp_contribution_pct: int = 50
+    trend_status: str = "Ổn định"
 
 
 # API 4: Response danh sách sự cố
@@ -47,3 +55,21 @@ class RelayControlIn(BaseModel):
     device_id: str = Field(default="motor_01")
     relay_command: bool
     note: Optional[str] = "Đã kiểm tra và bảo trì thiết bị"
+
+
+# API 6: What-If AI Simulator (Dự đoán thử không ảnh hưởng thiết bị thật)
+class SimulateIn(BaseModel):
+    temperature: float = Field(..., description="Nhiệt độ giả định (°C)")
+    vibration_rms: float = Field(..., ge=0.0, description="Độ rung giả định (g)")
+
+
+class SimulateOut(BaseModel):
+    status: str
+    health_score: int
+    failure_probability: float
+    xgb_probability: float
+    anomaly_score: float
+    is_anomaly: bool
+    vib_contribution_pct: int
+    temp_contribution_pct: int
+    recommendation: str

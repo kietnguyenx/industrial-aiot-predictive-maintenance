@@ -1,4 +1,4 @@
-import { AlertItem, ControlRelayRequest, TelemetryLatest, TelemetryPoint } from "../types/telemetry";
+import { AlertItem, ControlRelayRequest, SimulateResult, TelemetryLatest, TelemetryPoint } from "../types/telemetry";
 import { DEFAULT_DEVICE_ID, MOCK_ALERTS, MOCK_HISTORY, MOCK_LATEST } from "./mockData";
 
 export const API_BASE_URL = "https://industrial-aiot-predictive-maintenance.onrender.com/api/v1";
@@ -93,5 +93,21 @@ export async function controlRelay(payload: ControlRelayRequest): Promise<Teleme
     }),
   });
   if (!res.ok) throw new Error(`POST /control/relay failed (${res.status})`);
+  return res.json();
+}
+
+export async function simulatePrediction(
+  temperature: number,
+  vibrationRms: number
+): Promise<SimulateResult> {
+  const res = await fetch(`${API_BASE_URL}/predict/simulate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      temperature,
+      vibration_rms: vibrationRms,
+    }),
+  });
+  if (!res.ok) throw new Error(`POST /predict/simulate failed (${res.status})`);
   return res.json();
 }

@@ -9,6 +9,26 @@ export interface TelemetryLatest {
   relay_state: boolean;
   recommendation: string;
   timestamp: string;
+  // Chỉ số AI & Explainable AI (XAI)
+  failure_probability?: number;
+  xgb_probability?: number;
+  anomaly_score?: number;
+  is_anomaly?: boolean;
+  vib_contribution_pct?: number;
+  temp_contribution_pct?: number;
+  trend_status?: string;
+}
+
+export interface SimulateResult {
+  status: HealthStatus;
+  health_score: number;
+  failure_probability: number;
+  xgb_probability: number;
+  anomaly_score: number;
+  is_anomaly: boolean;
+  vib_contribution_pct: number;
+  temp_contribution_pct: number;
+  recommendation: string;
 }
 
 export interface TelemetryPoint {
