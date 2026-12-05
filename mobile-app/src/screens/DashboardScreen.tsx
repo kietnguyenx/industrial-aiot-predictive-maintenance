@@ -67,19 +67,18 @@ export default function DashboardScreen() {
 
   useEffect(() => {
     loadAll();
-    const timer = setInterval(loadAll, 5000);
+    const timer = setInterval(loadAll, 2000);
     return () => clearInterval(timer);
   }, [loadAll]);
 
   const handleRelayToggle = async (nextState: boolean) => {
     setSubmitting(true);
     try {
-      const updated = await controlRelay({
+      await controlRelay({
         device_id: DEFAULT_DEVICE_ID,
         relay_state: nextState,
         note: note.trim() || undefined,
       });
-      setLatest(updated);
       setNote("");
       await loadAll();
     } catch (err) {
@@ -92,12 +91,11 @@ export default function DashboardScreen() {
   const handleAckMaintenance = async () => {
     setSubmitting(true);
     try {
-      const updated = await controlRelay({
+      await controlRelay({
         device_id: DEFAULT_DEVICE_ID,
         acknowledged: true,
         note: note.trim() || "Đã xác nhận bảo trì",
       });
-      setLatest(updated);
       setNote("");
       await loadAll();
     } catch (err) {

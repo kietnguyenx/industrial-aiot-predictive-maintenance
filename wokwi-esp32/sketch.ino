@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <Wire.h>
@@ -12,11 +13,11 @@ const char* WIFI_SSID = "Wokwi-GUEST";
 const char* WIFI_PASS = "";
 
 // Dán link API thật từ Thành viên 1 khi ghép nối (không có dấu / ở cuối)
-const char* API_BASE_URL = "https://your-backend-domain.onrender.com/api/v1";
+const char* API_BASE_URL = "https://industrial-aiot-predictive-maintenance.onrender.com/api/v1";
 const char* DEVICE_ID = "motor_01";
 
 // Đặt true để tự giả lập phản hồi API khi test độc lập; đặt false khi có link Backend thật
-const bool USE_MOCK_API = true;
+const bool USE_MOCK_API = false;
 
 // ================= KHAI BÁO CHÂN PHẦN CỨNG =================
 #define PIN_VIB_SLIDE 34
@@ -154,9 +155,13 @@ void sendTelemetry(float temperature, float vibrationRms) {
   }
 
   if (WiFi.status() == WL_CONNECTED) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    
     HTTPClient http;
     String url = String(API_BASE_URL) + "/telemetry";
-    http.begin(url);
+    http.begin(client, url);
+    http.setTimeout(15000);
     http.addHeader("Content-Type", "application/json");
 
     int httpCode = http.POST(requestBody);

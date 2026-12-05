@@ -1,8 +1,8 @@
 import { AlertItem, ControlRelayRequest, TelemetryLatest, TelemetryPoint } from "../types/telemetry";
 import { DEFAULT_DEVICE_ID, MOCK_ALERTS, MOCK_HISTORY, MOCK_LATEST } from "./mockData";
 
-export const API_BASE_URL = "https://your-backend-domain.onrender.com/api/v1";
-export const USE_MOCK = true;
+export const API_BASE_URL = "https://industrial-aiot-predictive-maintenance.onrender.com/api/v1";
+export const USE_MOCK = false;
 
 let mockState: TelemetryLatest = { ...MOCK_LATEST };
 let mockAlerts: AlertItem[] = [...MOCK_ALERTS];
@@ -47,7 +47,15 @@ export async function getAlerts(deviceId = DEFAULT_DEVICE_ID): Promise<AlertItem
   const res = await fetch(`${API_BASE_URL}/alerts?device_id=${encodeURIComponent(deviceId)}`);
   if (!res.ok) throw new Error(`GET /alerts failed (${res.status})`);
   const data = await res.json();
-  return Array.isArray(data) ? data : data.items ?? [];
+  const list = Array.isArray(data) ? data : data.items ?? [];
+  return list.map((item: any) => ({
+    id: String(item.id),
+    device_id: item.device_id,
+    status: item.status,
+    message: item.recommendation ?? item.message ?? "",
+    created_at: item.timestamp ?? item.created_at ?? "",
+    acknowledged: Boolean(item.is_resolved ?? item.acknowledged),
+  }));
 }
 
 export async function controlRelay(payload: ControlRelayRequest): Promise<TelemetryLatest> {
@@ -78,7 +86,11 @@ export async function controlRelay(payload: ControlRelayRequest): Promise<Teleme
   const res = await fetch(`${API_BASE_URL}/control/relay`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      device_id: payload.device_id || DEFAULT_DEVICE_ID,
+      relay_command: payload.relay_state ?? true,
+      note: payload.note ?? "Đã kiểm tra và bảo trì thiết bị",
+    }),
   });
   if (!res.ok) throw new Error(`POST /control/relay failed (${res.status})`);
   return res.json();
