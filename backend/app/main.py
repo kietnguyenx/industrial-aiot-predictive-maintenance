@@ -1,9 +1,9 @@
 import csv
 import io
-import json
 import os
-import urllib.request
+import smtplib
 from datetime import datetime, timezone
+from email.mime.text import MIMEText
 from typing import Dict, List
 from fastapi import BackgroundTasks, FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,31 +47,40 @@ ai_engine = PredictiveMaintenanceAI()
 # Trạng thái Relay & bộ đếm chống báo động giả (Debounce) theo từng thiết bị
 relay_states: Dict[str, bool] = {}
 danger_streak: Dict[str, int] = {}
-telegram_notified: Dict[str, bool] = {}
+alert_email_sent: Dict[str, bool] = {}
 active_websockets: List[WebSocket] = []
 
 
-def send_telegram_alert(device_id: str, temp: float, vib: float, score: int, rec: str):
-    """Gửi cảnh báo khẩn cấp qua Telegram Bot (không chặn luồng API chính)."""
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat_id:
+def send_gmail_alert(device_id: str, temp: float, vib: float, score: int, rec: str):
+    """Gửi email cảnh báo khẩn cấp qua Gmail SMTP (chạy nền không chặn API chính)."""
+    gmail_user = os.getenv("GMAIL_USER", "").strip()
+    gmail_pass = os.getenv("GMAIL_APP_PASSWORD", "").strip()
+    receiver = os.getenv("ALERT_RECEIVER_EMAIL", "").strip() or gmail_user
+    if not gmail_user or not gmail_pass:
         return
-    text = (
-        f"🚨 CẢNH BÁO KHẨN CẤP AIoT ({device_id})\n"
-        f"• Trạng thái: DANGER — ĐÃ TỰ ĐỘNG NGẮT RELAY\n"
-        f"• Nhiệt độ: {temp:.1f} °C | Độ rung: {vib:.2f} g\n"
+
+    subject = f"[AIoT DANGER] Ngắt Relay bảo vệ thiết bị {device_id}"
+    body = (
+        f"HỆ THỐNG GIÁM SÁT & BẢO TRÌ DỰ ĐOÁN AIoT\n"
+        f"========================================\n"
+        f"• Thiết bị: {device_id}\n"
+        f"• Trạng thái: DANGER — ĐÃ TỰ ĐỘNG NGẮT RELAY BẢO VỆ\n"
+        f"• Nhiệt độ: {temp:.1f} °C\n"
+        f"• Độ rung RMS: {vib:.2f} g\n"
         f"• Health Score: {score}%\n"
-        f"• Phân tích XAI: {rec}"
+        f"• Phân tích Explainable AI (TreeSHAP): {rec}\n"
+        f"• Thời điểm (UTC): {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+        f"Vui lòng kiểm tra thiết bị và xác nhận bảo trì trên ứng dụng AIoT Guard."
     )
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
-    )
+    msg = MIMEText(body, "plain", "utf-8")
+    msg["Subject"] = subject
+    msg["From"] = gmail_user
+    msg["To"] = receiver
+
     try:
-        with urllib.request.urlopen(req, timeout=5):
-            pass
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as server:
+            server.login(gmail_user, gmail_pass)
+            server.sendmail(gmail_user, [receiver], msg.as_string())
     except Exception:
         pass
 
@@ -105,7 +114,7 @@ async def receive_telemetry(
     if dev not in relay_states:
         relay_states[dev] = True
         danger_streak[dev] = 0
-        telegram_notified[dev] = False
+        alert_email_sent[dev] = False
 
     # Chạy dự đoán Dual-Model AI + SHAP
     result = ai_engine.predict(dev, data.temperature, data.vibration_rms)
@@ -118,10 +127,10 @@ async def receive_telemetry(
         danger_streak[dev] += 1
         if danger_streak[dev] >= 2:
             relay_states[dev] = False
-            if not telegram_notified.get(dev, False):
-                telegram_notified[dev] = True
+            if not alert_email_sent.get(dev, False):
+                alert_email_sent[dev] = True
                 background_tasks.add_task(
-                    send_telegram_alert,
+                    send_gmail_alert,
                     dev,
                     data.temperature,
                     data.vibration_rms,
@@ -130,7 +139,7 @@ async def receive_telemetry(
                 )
     else:
         danger_streak[dev] = 0
-        telegram_notified[dev] = False
+        alert_email_sent[dev] = False
 
     current_relay = relay_states[dev]
 
@@ -283,7 +292,7 @@ def control_relay(cmd: RelayControlIn, db: Session = Depends(get_db)):
     relay_states[dev] = cmd.relay_command
     if cmd.relay_command:
         danger_streak[dev] = 0
-        telegram_notified[dev] = False
+        alert_email_sent[dev] = False
         # Đánh dấu các cảnh báo chưa xử lý thành đã bảo trì
         db.query(IncidentAlert).filter(
             IncidentAlert.device_id == dev, IncidentAlert.is_resolved == False
