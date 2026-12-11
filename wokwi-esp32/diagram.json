@@ -75,6 +75,27 @@
       "left": -327.2,
       "rotate": 90,
       "attrs": { "travelLength": "30" }
+    },
+    {
+      "type": "wokwi-servo",
+      "id": "motor_servo",
+      "top": 270,
+      "left": -40,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_motor",
+      "top": 225,
+      "left": -150,
+      "attrs": { "color": "blue", "label": "MOTOR" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_motor",
+      "top": 255,
+      "left": -155,
+      "attrs": { "value": "220" }
     }
   ],
   "connections": [
@@ -106,7 +127,14 @@
     [ "relay:IN", "esp:12", "orange", [] ],
     [ "pot1:VCC", "esp:3V3", "red", [ "v0" ] ],
     [ "pot1:GND", "esp:GND.1", "black", [ "v-14", "h163.2" ] ],
-    [ "esp:34", "pot1:SIG", "green", [ "h0" ] ]
+    [ "esp:34", "pot1:SIG", "green", [ "h0" ] ],
+    [ "relay:COM", "esp:5V", "red", [] ],
+    [ "relay:NO", "r_motor:1", "cyan", [] ],
+    [ "r_motor:2", "led_motor:A", "cyan", [] ],
+    [ "led_motor:C", "esp:GND.2", "black", [] ],
+    [ "motor_servo:V+", "esp:5V", "red", [] ],
+    [ "motor_servo:GND", "esp:GND.2", "black", [] ],
+    [ "motor_servo:PWM", "esp:13", "cyan", [] ]
   ],
   "dependencies": {}
 }

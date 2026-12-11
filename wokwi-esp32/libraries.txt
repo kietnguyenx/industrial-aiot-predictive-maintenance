@@ -5,3 +5,4 @@ Adafruit Unified Sensor
 OneWire
 DallasTemperature
 ArduinoJson
+ESP32Servo

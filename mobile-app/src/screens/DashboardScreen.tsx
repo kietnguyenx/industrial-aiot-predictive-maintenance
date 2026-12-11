@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -17,6 +18,7 @@ import {
 } from "react-native";
 import Svg, { Polyline } from "react-native-svg";
 import {
+  API_BASE_URL,
   controlRelay,
   getAlerts,
   getLatestTelemetry,
@@ -528,11 +530,20 @@ export default function DashboardScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* ALERTS LOG WITH TAP-TO-VIEW MODAL */}
+            {/* ALERTS LOG WITH TAP-TO-VIEW MODAL & EXPORT CSV */}
             <View style={styles.card}>
               <View style={styles.rowBetween}>
                 <Text style={styles.cardTitle}>Nhật ký sự cố ({alerts.length})</Text>
-                <Text style={styles.caption}>Chạm để xem đầy đủ</Text>
+                <TouchableOpacity
+                  style={styles.csvBtn}
+                  onPress={() =>
+                    Linking.openURL(
+                      `${API_BASE_URL}/export/csv?device_id=${encodeURIComponent(DEFAULT_DEVICE_ID)}`
+                    )
+                  }
+                >
+                  <Text style={styles.csvBtnText}>Xuất CSV</Text>
+                </TouchableOpacity>
               </View>
               {alerts.length === 0 ? (
                 <Text style={styles.caption}>Chưa ghi nhận sự cố nào.</Text>
@@ -868,6 +879,15 @@ const styles = StyleSheet.create({
   alertMetaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   alertDot: { width: 7, height: 7, borderRadius: 999 },
   statusTag: { fontSize: 11.5, fontWeight: "700" },
+  csvBtn: {
+    backgroundColor: "#eff6ff",
+    borderWidth: 1,
+    borderColor: "#bfdbfe",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  csvBtnText: { fontSize: 11.5, fontWeight: "700", color: "#2563eb" },
 
   tabBar: {
     flexDirection: "row",

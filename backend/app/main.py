@@ -1,7 +1,13 @@
+import csv
+import io
+import json
+import os
+import urllib.request
 from datetime import datetime, timezone
 from typing import Dict, List
-from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from .database import Base, engine, get_db
@@ -41,7 +47,33 @@ ai_engine = PredictiveMaintenanceAI()
 # Trạng thái Relay & bộ đếm chống báo động giả (Debounce) theo từng thiết bị
 relay_states: Dict[str, bool] = {}
 danger_streak: Dict[str, int] = {}
+telegram_notified: Dict[str, bool] = {}
 active_websockets: List[WebSocket] = []
+
+
+def send_telegram_alert(device_id: str, temp: float, vib: float, score: int, rec: str):
+    """Gửi cảnh báo khẩn cấp qua Telegram Bot (không chặn luồng API chính)."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return
+    text = (
+        f"🚨 CẢNH BÁO KHẨN CẤP AIoT ({device_id})\n"
+        f"• Trạng thái: DANGER — ĐÃ TỰ ĐỘNG NGẮT RELAY\n"
+        f"• Nhiệt độ: {temp:.1f} °C | Độ rung: {vib:.2f} g\n"
+        f"• Health Score: {score}%\n"
+        f"• Phân tích XAI: {rec}"
+    )
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    payload = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5):
+            pass
+    except Exception:
+        pass
 
 
 async def broadcast_telemetry(payload: dict):
@@ -64,11 +96,16 @@ def root():
 
 # API 1: Wokwi ESP32 gửi dữ liệu cảm biến lên
 @app.post("/api/v1/telemetry", response_model=TelemetryAck)
-async def receive_telemetry(data: TelemetryIn, db: Session = Depends(get_db)):
+async def receive_telemetry(
+    data: TelemetryIn,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     dev = data.device_id
     if dev not in relay_states:
         relay_states[dev] = True
         danger_streak[dev] = 0
+        telegram_notified[dev] = False
 
     # Chạy dự đoán Dual-Model AI + SHAP
     result = ai_engine.predict(dev, data.temperature, data.vibration_rms)
@@ -81,8 +118,19 @@ async def receive_telemetry(data: TelemetryIn, db: Session = Depends(get_db)):
         danger_streak[dev] += 1
         if danger_streak[dev] >= 2:
             relay_states[dev] = False
+            if not telegram_notified.get(dev, False):
+                telegram_notified[dev] = True
+                background_tasks.add_task(
+                    send_telegram_alert,
+                    dev,
+                    data.temperature,
+                    data.vibration_rms,
+                    health_score,
+                    recommendation,
+                )
     else:
         danger_streak[dev] = 0
+        telegram_notified[dev] = False
 
     current_relay = relay_states[dev]
 
@@ -235,6 +283,7 @@ def control_relay(cmd: RelayControlIn, db: Session = Depends(get_db)):
     relay_states[dev] = cmd.relay_command
     if cmd.relay_command:
         danger_streak[dev] = 0
+        telegram_notified[dev] = False
         # Đánh dấu các cảnh báo chưa xử lý thành đã bảo trì
         db.query(IncidentAlert).filter(
             IncidentAlert.device_id == dev, IncidentAlert.is_resolved == False
@@ -267,6 +316,40 @@ def simulate_prediction(req: SimulateIn):
         vib_contribution_pct=res["vib_contribution_pct"],
         temp_contribution_pct=res["temp_contribution_pct"],
         recommendation=res["recommendation"],
+    )
+
+
+# API 7: Xuất báo cáo lịch sử vận hành ra file CSV (mở chuẩn tiếng Việt trên Excel)
+@app.get("/api/v1/export/csv")
+def export_telemetry_csv(
+    device_id: str = "motor_01", limit: int = 500, db: Session = Depends(get_db)
+):
+    logs = (
+        db.query(TelemetryLog)
+        .filter(TelemetryLog.device_id == device_id)
+        .order_by(TelemetryLog.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    output = io.StringIO()
+    output.write("\ufeff")  # UTF-8 BOM để Excel hiển thị tiếng Việt có dấu không bị lỗi font
+    writer = csv.writer(output)
+    writer.writerow([
+        "ID", "Device ID", "Temperature (C)", "Vibration RMS (g)",
+        "Health Score (%)", "Status", "Relay State", "XAI Recommendation", "Timestamp (UTC)"
+    ])
+    for l in logs:
+        writer.writerow([
+            l.id, l.device_id, l.temperature, l.vibration_rms,
+            l.health_score, l.status, "ON" if l.relay_state else "OFF",
+            l.recommendation, l.created_at.isoformat() if l.created_at else ""
+        ])
+    output.seek(0)
+    filename = f"{device_id}_telemetry_report.csv"
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

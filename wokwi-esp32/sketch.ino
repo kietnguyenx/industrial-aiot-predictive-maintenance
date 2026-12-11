@@ -7,6 +7,7 @@
 #include <Adafruit_SSD1306.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
+#include <ESP32Servo.h>
 
 // ================= CẤU HÌNH HỆ THỐNG =================
 const char* WIFI_SSID = "Wokwi-GUEST";
@@ -27,6 +28,7 @@ const bool USE_MOCK_API = false;
 #define PIN_LED_RED   27
 #define PIN_BUZZER    14
 #define PIN_RELAY     12
+#define PIN_SERVO     13
 
 #define SCREEN_WIDTH  128
 #define SCREEN_HEIGHT 64
@@ -34,6 +36,10 @@ const bool USE_MOCK_API = false;
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 OneWire oneWire(PIN_DS18B20);
 DallasTemperature tempSensor(&oneWire);
+Servo motorServo;
+int servoAngle = 0;
+int servoDir = 15;
+unsigned long lastServoStep = 0;
 
 // ================= BIẾN TRẠNG THÁI =================
 unsigned long lastSendTime = 0;
@@ -52,6 +58,21 @@ float readVibrationRMS() {
   int raw = analogRead(PIN_VIB_SLIDE);
   float normalized = raw / 4095.0;
   return normalized * 2.50;
+}
+
+// ================= MÔ PHỎNG TRỤC ĐỘNG CƠ QUAY (DỪNG KHI NGẮT RELAY) =================
+void updateSimulatedMotor() {
+  if (!relayState) return; // Relay ngắt -> động cơ dừng quay ngay lập tức
+  unsigned long now = millis();
+  if (now - lastServoStep >= 120) {
+    lastServoStep = now;
+    servoAngle += servoDir;
+    if (servoAngle >= 180 || servoAngle <= 0) {
+      servoDir = -servoDir;
+      servoAngle = constrain(servoAngle, 0, 180);
+    }
+    motorServo.write(servoAngle);
+  }
 }
 
 // ================= CÒI BÁO KHI DANGER =================
@@ -193,6 +214,8 @@ void setup() {
   pinMode(PIN_LED_RED, OUTPUT);
   pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_RELAY, OUTPUT);
+  motorServo.attach(PIN_SERVO);
+  motorServo.write(0);
 
   applyHardwareState("NORMAL", true);
 
@@ -220,6 +243,7 @@ void setup() {
 
 void loop() {
   updateDangerAlarm();
+  updateSimulatedMotor();
 
   unsigned long now = millis();
   if (now - lastSendTime >= SEND_INTERVAL) {
