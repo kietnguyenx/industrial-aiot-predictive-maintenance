@@ -55,8 +55,9 @@ def send_gmail_alert(device_id: str, temp: float, vib: float, score: int, rec: s
     """Gửi email cảnh báo khẩn cấp qua Gmail SMTP (chạy nền không chặn API chính)."""
     gmail_user = os.getenv("GMAIL_USER", "").strip()
     gmail_pass = os.getenv("GMAIL_APP_PASSWORD", "").strip()
-    receiver = os.getenv("ALERT_RECEIVER_EMAIL", "").strip() or gmail_user
-    if not gmail_user or not gmail_pass:
+    raw_receivers = os.getenv("ALERT_RECEIVER_EMAIL", "").strip() or gmail_user
+    receivers = [e.strip() for e in raw_receivers.split(",") if e.strip()]
+    if not gmail_user or not gmail_pass or not receivers:
         return
 
     subject = f"[AIoT DANGER] Ngắt Relay bảo vệ thiết bị {device_id}"
@@ -75,12 +76,12 @@ def send_gmail_alert(device_id: str, temp: float, vib: float, score: int, rec: s
     msg = MIMEText(body, "plain", "utf-8")
     msg["Subject"] = subject
     msg["From"] = gmail_user
-    msg["To"] = receiver
+    msg["To"] = ", ".join(receivers)
 
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as server:
             server.login(gmail_user, gmail_pass)
-            server.sendmail(gmail_user, [receiver], msg.as_string())
+            server.sendmail(gmail_user, receivers, msg.as_string())
     except Exception:
         pass
 
