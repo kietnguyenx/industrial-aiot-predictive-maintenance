@@ -193,9 +193,11 @@ void sendTelemetry(float temperature, float vibrationRms) {
       StaticJsonDocument<256> resDoc;
       DeserializationError err = deserializeJson(resDoc, response);
       if (!err) {
-        currentStatus = resDoc["status"] | "NORMAL";
-        currentHealthScore = resDoc["health_score"] | 100;
-        bool relayCmd = resDoc["relay_command"] | true;
+        currentStatus = resDoc["status"] | currentStatus.c_str();
+        currentHealthScore = resDoc["health_score"] | currentHealthScore;
+        bool relayCmd = resDoc["relay_command"].is<bool>()
+                          ? resDoc["relay_command"].as<bool>()
+                          : relayState;
         applyHardwareState(currentStatus, relayCmd);
       }
     } else {

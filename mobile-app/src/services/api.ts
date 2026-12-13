@@ -55,6 +55,9 @@ export async function getAlerts(deviceId = DEFAULT_DEVICE_ID): Promise<AlertItem
     message: item.recommendation ?? item.message ?? "",
     created_at: item.timestamp ?? item.created_at ?? "",
     acknowledged: Boolean(item.is_resolved ?? item.acknowledged),
+    temperature: typeof item.temperature === "number" ? item.temperature : undefined,
+    vibration_rms: typeof item.vibration_rms === "number" ? item.vibration_rms : undefined,
+    resolved_note: item.resolved_note ?? null,
   }));
 }
 

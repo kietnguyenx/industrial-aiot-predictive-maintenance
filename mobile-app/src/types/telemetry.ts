@@ -46,6 +46,9 @@ export interface AlertItem {
   message: string;
   created_at: string;
   acknowledged?: boolean;
+  temperature?: number;
+  vibration_rms?: number;
+  resolved_note?: string | null;
 }
 
 export interface ControlRelayRequest {

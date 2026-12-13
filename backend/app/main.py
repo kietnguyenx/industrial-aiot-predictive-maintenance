@@ -46,10 +46,9 @@ app.add_middleware(
 # Khởi tạo bộ não AI
 ai_engine = PredictiveMaintenanceAI()
 
-# Trạng thái Relay, trạng thái trước đó (chống spam alert) & Debounce theo từng thiết bị
+# Trạng thái Relay & bộ đếm chống báo động giả (Debounce) theo từng thiết bị
 relay_states: Dict[str, bool] = {}
 danger_streak: Dict[str, int] = {}
-last_statuses: Dict[str, str] = {}
 alert_email_sent: Dict[str, bool] = {}
 active_websockets: List[WebSocket] = []
 
@@ -185,9 +184,8 @@ async def receive_telemetry(
     )
     db.add(log)
 
-    # B1: Chống spam cảnh báo — chỉ tạo IncidentAlert khi trạng thái đổi
-    # (NORMAL -> WARNING, WARNING -> DANGER) hoặc chưa có cảnh báo cùng mức chưa xử lý
-    prev_status = last_statuses.get(dev, "NORMAL")
+    # B1: Chống spam cảnh báo bền vững qua DB — chỉ ghi nhận khi chưa có cảnh báo
+    # cùng mức (WARNING / DANGER) đang chờ xử lý (is_resolved == False)
     if status in ("WARNING", "DANGER"):
         existing_unresolved = (
             db.query(IncidentAlert)
@@ -198,7 +196,7 @@ async def receive_telemetry(
             )
             .first()
         )
-        if status != prev_status or not existing_unresolved:
+        if not existing_unresolved:
             alert = IncidentAlert(
                 device_id=dev,
                 status=status,
@@ -208,7 +206,6 @@ async def receive_telemetry(
                 is_resolved=False,
             )
             db.add(alert)
-    last_statuses[dev] = status
 
     db.commit()
     db.refresh(log)
@@ -335,7 +332,6 @@ def control_relay(cmd: RelayControlIn, db: Session = Depends(get_db)):
     relay_states[dev] = cmd.relay_command
     if cmd.relay_command:
         danger_streak[dev] = 0
-        last_statuses[dev] = "NORMAL"
         alert_email_sent[dev] = False
         # Đánh dấu các cảnh báo chưa xử lý thành đã bảo trì
         db.query(IncidentAlert).filter(

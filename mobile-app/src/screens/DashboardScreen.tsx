@@ -664,9 +664,23 @@ export default function DashboardScreen() {
                 </ScrollView>
 
                 <View style={styles.modalMetaBox}>
-                  <Text style={styles.caption}>
-                    Thiết bị: {selectedAlert.device_id}
-                  </Text>
+                  <View style={{ gap: 3 }}>
+                    <Text style={styles.caption}>
+                      Thiết bị: {selectedAlert.device_id}
+                    </Text>
+                    {selectedAlert.temperature !== undefined &&
+                    selectedAlert.vibration_rms !== undefined ? (
+                      <Text style={styles.boldSmall}>
+                        Thông số lúc lỗi: {selectedAlert.temperature.toFixed(1)} °C ·{" "}
+                        {selectedAlert.vibration_rms.toFixed(2)} g
+                      </Text>
+                    ) : null}
+                    {selectedAlert.resolved_note ? (
+                      <Text style={styles.caption}>
+                        Ghi chú bảo trì: {selectedAlert.resolved_note}
+                      </Text>
+                    ) : null}
+                  </View>
                   <Text
                     style={[
                       styles.boldSmall,
@@ -675,7 +689,7 @@ export default function DashboardScreen() {
                       },
                     ]}
                   >
-                    {selectedAlert.acknowledged ? "Đã xử lý bảo trì" : "Chưa xử lý"}
+                    {selectedAlert.acknowledged ? "Đã xử lý" : "Chưa xử lý"}
                   </Text>
                 </View>
 
