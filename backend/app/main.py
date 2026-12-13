@@ -1,7 +1,9 @@
 import csv
 import io
+import json
 import os
 import smtplib
+import urllib.request
 from datetime import datetime, timezone
 from email.mime.text import MIMEText
 from typing import Dict, List
@@ -52,13 +54,12 @@ active_websockets: List[WebSocket] = []
 
 
 def send_gmail_alert(device_id: str, temp: float, vib: float, score: int, rec: str):
-    """Gửi email cảnh báo khẩn cấp qua Gmail SMTP (chạy nền không chặn API chính)."""
+    """Gửi email cảnh báo khẩn cấp qua HTTPS Webhook (Google Apps Script) hoặc Gmail SMTP."""
+    webhook_url = os.getenv("GMAIL_WEBHOOK_URL", "").strip()
     gmail_user = os.getenv("GMAIL_USER", "").strip()
     gmail_pass = os.getenv("GMAIL_APP_PASSWORD", "").strip()
     raw_receivers = os.getenv("ALERT_RECEIVER_EMAIL", "").strip() or gmail_user
     receivers = [e.strip() for e in raw_receivers.split(",") if e.strip()]
-    if not gmail_user or not gmail_pass or not receivers:
-        return
 
     subject = f"[AIoT DANGER] Ngắt Relay bảo vệ thiết bị {device_id}"
     body = (
@@ -73,6 +74,31 @@ def send_gmail_alert(device_id: str, temp: float, vib: float, score: int, rec: s
         f"• Thời điểm (UTC): {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}\n\n"
         f"Vui lòng kiểm tra thiết bị và xác nhận bảo trì trên ứng dụng AIoT Guard."
     )
+
+    # Ưu tiên 1: Gửi qua HTTPS Port 443 (Google Apps Script) — Không bị Render Free chặn SMTP
+    if webhook_url and receivers:
+        try:
+            payload = json.dumps({
+                "to": ", ".join(receivers),
+                "subject": subject,
+                "body": body,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                webhook_url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                print(f"✅ Đã gửi Gmail cảnh báo qua HTTPS Webhook ({resp.status}) tới: {receivers}")
+            return
+        except Exception as e:
+            print(f"❌ Lỗi gửi Gmail Webhook: {e}")
+
+    # Ưu tiên 2: Fallback Gmail SMTP (dùng khi chạy local trên máy tính cá nhân)
+    if not gmail_user or not gmail_pass or not receivers:
+        return
+
     msg = MIMEText(body, "plain", "utf-8")
     msg["Subject"] = subject
     msg["From"] = gmail_user
@@ -82,8 +108,9 @@ def send_gmail_alert(device_id: str, temp: float, vib: float, score: int, rec: s
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as server:
             server.login(gmail_user, gmail_pass)
             server.sendmail(gmail_user, receivers, msg.as_string())
-    except Exception:
-        pass
+            print(f"✅ Đã gửi Gmail SMTP tới: {receivers}")
+    except Exception as e:
+        print(f"❌ Lỗi gửi Gmail SMTP (Render Free chặn cổng 465/587): {e}")
 
 
 async def broadcast_telemetry(payload: dict):
