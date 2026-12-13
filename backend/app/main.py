@@ -4,7 +4,7 @@ import json
 import os
 import smtplib
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from typing import Dict, List
 from fastapi import BackgroundTasks, FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
@@ -61,17 +61,18 @@ def send_gmail_alert(device_id: str, temp: float, vib: float, score: int, rec: s
     raw_receivers = os.getenv("ALERT_RECEIVER_EMAIL", "").strip() or gmail_user
     receivers = [e.strip() for e in raw_receivers.split(",") if e.strip()]
 
+    vn_time = datetime.now(timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M:%S (GMT+7)")
     subject = f"[AIoT DANGER] Ngắt Relay bảo vệ thiết bị {device_id}"
     body = (
         f"HỆ THỐNG GIÁM SÁT & BẢO TRÌ DỰ ĐOÁN AIoT\n"
-        f"========================================\n"
+        f"------------------------------\n"
         f"• Thiết bị: {device_id}\n"
         f"• Trạng thái: DANGER — ĐÃ TỰ ĐỘNG NGẮT RELAY BẢO VỆ\n"
         f"• Nhiệt độ: {temp:.1f} °C\n"
         f"• Độ rung RMS: {vib:.2f} g\n"
         f"• Health Score: {score}%\n"
         f"• Phân tích Explainable AI (TreeSHAP): {rec}\n"
-        f"• Thời điểm (UTC): {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+        f"• Thời điểm: {vn_time}\n\n"
         f"Vui lòng kiểm tra thiết bị và xác nhận bảo trì trên ứng dụng AIoT Guard."
     )
 
