@@ -111,21 +111,32 @@ class PredictiveMaintenanceAI:
         X_raw = self._map_sensor_to_features(temperature, vibration_rms)
         X_scaled = self.scaler.transform(X_raw)
 
-        # Model 1: XGBoost (Supervised probability 0..1)
+        # Model 1: XGBoost (Supervised probability 0..1) — chuẩn hóa theo best_threshold đã tối ưu
         xgb_prob = float(self.xgb_model.predict_proba(X_scaled)[0][1])
+        xgb_alert = xgb_prob >= self.best_threshold
+        # Quy đổi xác suất theo ngưỡng tối ưu để đồng bộ giữa bước train và bước suy luận
+        xgb_risk = float(
+            np.clip(
+                0.5 * (xgb_prob / max(self.best_threshold, 1e-6))
+                if not xgb_alert
+                else 0.5 + 0.5 * ((xgb_prob - self.best_threshold) / max(1.0 - self.best_threshold, 1e-6)),
+                0.0,
+                1.0,
+            )
+        )
 
         # Model 2: Isolation Forest (Unsupervised anomaly score 0..1)
         iso_raw = float(self.iso_forest.decision_function(X_scaled)[0])
         iso_risk = float(np.clip(0.5 - iso_raw * 2.5, 0.0, 1.0))
 
-        # Kết hợp Dual-Model + ngưỡng an toàn vật lý cho cảm biến thực tế/Wokwi
+        # Kết hợp Dual-Model + ngưỡng an toàn vật lý cho cảm biến thực tế/Wokwi (Hybrid ML + Safety Rules)
         temp_risk = float(np.clip((temperature - 38.0) / 35.0, 0.0, 1.0))
         vib_risk = float(np.clip((vibration_rms - 0.6) / 1.8, 0.0, 1.0))
         physical_risk = max(temp_risk, vib_risk)
 
         combined_risk = float(
             np.clip(
-                0.40 * xgb_prob + 0.15 * iso_risk + 0.45 * physical_risk + trend_penalty,
+                0.40 * xgb_risk + 0.15 * iso_risk + 0.45 * physical_risk + trend_penalty,
                 0.0,
                 1.0,
             )

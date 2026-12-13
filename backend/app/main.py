@@ -46,9 +46,10 @@ app.add_middleware(
 # Khởi tạo bộ não AI
 ai_engine = PredictiveMaintenanceAI()
 
-# Trạng thái Relay & bộ đếm chống báo động giả (Debounce) theo từng thiết bị
+# Trạng thái Relay, trạng thái trước đó (chống spam alert) & Debounce theo từng thiết bị
 relay_states: Dict[str, bool] = {}
 danger_streak: Dict[str, int] = {}
+last_statuses: Dict[str, str] = {}
 alert_email_sent: Dict[str, bool] = {}
 active_websockets: List[WebSocket] = []
 
@@ -184,17 +185,30 @@ async def receive_telemetry(
     )
     db.add(log)
 
-    # Nếu là WARNING hoặc DANGER -> lưu thêm vào bảng incident_alerts
+    # B1: Chống spam cảnh báo — chỉ tạo IncidentAlert khi trạng thái đổi
+    # (NORMAL -> WARNING, WARNING -> DANGER) hoặc chưa có cảnh báo cùng mức chưa xử lý
+    prev_status = last_statuses.get(dev, "NORMAL")
     if status in ("WARNING", "DANGER"):
-        alert = IncidentAlert(
-            device_id=dev,
-            status=status,
-            temperature=data.temperature,
-            vibration_rms=data.vibration_rms,
-            recommendation=recommendation,
-            is_resolved=False,
+        existing_unresolved = (
+            db.query(IncidentAlert)
+            .filter(
+                IncidentAlert.device_id == dev,
+                IncidentAlert.status == status,
+                IncidentAlert.is_resolved == False,
+            )
+            .first()
         )
-        db.add(alert)
+        if status != prev_status or not existing_unresolved:
+            alert = IncidentAlert(
+                device_id=dev,
+                status=status,
+                temperature=data.temperature,
+                vibration_rms=data.vibration_rms,
+                recommendation=recommendation,
+                is_resolved=False,
+            )
+            db.add(alert)
+    last_statuses[dev] = status
 
     db.commit()
     db.refresh(log)
@@ -321,6 +335,7 @@ def control_relay(cmd: RelayControlIn, db: Session = Depends(get_db)):
     relay_states[dev] = cmd.relay_command
     if cmd.relay_command:
         danger_streak[dev] = 0
+        last_statuses[dev] = "NORMAL"
         alert_email_sent[dev] = False
         # Đánh dấu các cảnh báo chưa xử lý thành đã bảo trì
         db.query(IncidentAlert).filter(
