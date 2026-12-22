@@ -57,23 +57,63 @@ function formatClock(iso?: string): string {
 }
 
 function buildSmoothPath(points: Point2D[]): string {
-  if (points.length === 0) return "";
-  if (points.length === 1) {
+  const n = points.length;
+  if (n === 0) return "";
+  if (n === 1) {
     return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
   }
+  if (n === 2) {
+    return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)} L ${points[1].x.toFixed(1)} ${points[1].y.toFixed(1)}`;
+  }
+
+  // Monotone Cubic Hermite Spline (Fritsch-Carlson) — smooth without overshooting peaks/valleys
+  const dx: number[] = [];
+  const dy: number[] = [];
+  const m: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dxi = points[i + 1].x - points[i].x;
+    const dyi = points[i + 1].y - points[i].y;
+    dx.push(dxi);
+    dy.push(dyi);
+    m.push(dxi === 0 ? 0 : dyi / dxi);
+  }
+
+  const tangents: number[] = new Array(n).fill(0);
+  tangents[0] = m[0];
+  tangents[n - 1] = m[n - 2];
+
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1] * m[i] <= 0) {
+      tangents[i] = 0;
+    } else {
+      tangents[i] = (m[i - 1] + m[i]) / 2;
+    }
+  }
+
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(m[i]) < 1e-6) {
+      tangents[i] = 0;
+      tangents[i + 1] = 0;
+    } else {
+      const a = tangents[i] / m[i];
+      const b = tangents[i + 1] / m[i];
+      const s = a * a + b * b;
+      if (s > 9) {
+        const t = 3 / Math.sqrt(s);
+        tangents[i] = t * a * m[i];
+        tangents[i + 1] = t * b * m[i];
+      }
+    }
+  }
+
   let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i === 0 ? i : i - 1];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[i + 2 < points.length ? i + 2 : i + 1];
-
-    const cp1x = p1.x + (p2.x - p0.x) / 6;
-    const cp1y = clamp(p1.y + (p2.y - p0.y) / 6, PAD_TOP - 4, PAD_TOP + INNER_HEIGHT + 4);
-    const cp2x = p2.x - (p3.x - p1.x) / 6;
-    const cp2y = clamp(p2.y - (p3.y - p1.y) / 6, PAD_TOP - 4, PAD_TOP + INNER_HEIGHT + 4);
-
-    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    const cp1x = points[i].x + h;
+    const cp1y = clamp(points[i].y + tangents[i] * h, PAD_TOP, PAD_TOP + INNER_HEIGHT);
+    const cp2x = points[i + 1].x - h;
+    const cp2y = clamp(points[i + 1].y - tangents[i + 1] * h, PAD_TOP, PAD_TOP + INNER_HEIGHT);
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${points[i + 1].x.toFixed(1)} ${points[i + 1].y.toFixed(1)}`;
   }
   return d;
 }
@@ -209,12 +249,14 @@ export default function RealtimeDualChart({
             />
             <View style={styles.liveDotCore} />
           </View>
-          <View>
-            <Text style={styles.title}>Biểu đồ biến thiên thời gian thực</Text>
-            <Text style={styles.subtitle}>
+          <View style={styles.titleTextWrap}>
+            <Text style={styles.title} numberOfLines={1}>
+              Nhiệt độ & Độ rung
+            </Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
               {series.length > 0
-                ? `${series.length} mẫu gần nhất · Cập nhật mỗi 2 giây`
-                : "Đang chờ dữ liệu từ ESP32..."}
+                ? `${series.length} mẫu gần nhất · 2s/lần`
+                : "Đang chờ dữ liệu ESP32..."}
             </Text>
           </View>
         </View>
@@ -370,10 +412,10 @@ export default function RealtimeDualChart({
                       key={`tp-${i}`}
                       cx={pt.x}
                       cy={pt.y}
-                      r={i === tempPoints.length - 1 ? 4.2 : 2.8}
+                      r={i === tempPoints.length - 1 ? 4.2 : 2.1}
                       fill="#ef4444"
                       stroke="#ffffff"
-                      strokeWidth={1.5}
+                      strokeWidth={i === tempPoints.length - 1 ? 1.6 : 1.1}
                     />
                   ))
                 : null}
@@ -384,10 +426,10 @@ export default function RealtimeDualChart({
                       key={`vp-${i}`}
                       cx={pt.x}
                       cy={pt.y}
-                      r={i === vibPoints.length - 1 ? 4.2 : 2.8}
+                      r={i === vibPoints.length - 1 ? 4.2 : 2.1}
                       fill="#2563eb"
                       stroke="#ffffff"
-                      strokeWidth={1.5}
+                      strokeWidth={i === vibPoints.length - 1 ? 1.6 : 1.1}
                     />
                   ))
                 : null}
@@ -465,7 +507,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     flex: 1,
+    minWidth: 0,
   },
+  titleTextWrap: { flex: 1, minWidth: 0 },
   liveDotWrap: {
     width: 12,
     height: 12,

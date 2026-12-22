@@ -17,7 +17,15 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import Svg, { Circle } from "react-native-svg";
+import Svg, {
+  Circle,
+  Defs,
+  LinearGradient as SvgLinearGradient,
+  Path,
+  Polygon,
+  Rect,
+  Stop,
+} from "react-native-svg";
 import RealtimeDualChart from "../components/RealtimeDualChart";
 import {
   API_BASE_URL,
@@ -101,6 +109,41 @@ function formatDateTime(iso?: string): string {
   });
 }
 
+function AIoTGuardLogo() {
+  return (
+    <Svg width={38} height={38} viewBox="0 0 44 44">
+      <Defs>
+        <SvgLinearGradient id="logoGrad8" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0%" stopColor="#1d4ed8" />
+          <Stop offset="100%" stopColor="#0ea5e9" />
+        </SvgLinearGradient>
+      </Defs>
+      <Rect width="44" height="44" rx="12" fill="url(#logoGrad8)" />
+      <Polygon
+        points="22,7 35,14.5 35,29.5 22,37 9,29.5 9,14.5"
+        fill="rgba(255,255,255,0.14)"
+        stroke="#ffffff"
+        strokeWidth="1.9"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M13 24 Q17.5 16 22 22 T31 19"
+        fill="none"
+        stroke="#fca5a5"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+      />
+      <Path
+        d="M13 27.5 Q18 22 22 26 T31 24"
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
 function HealthScoreRing({
   score,
   color,
@@ -167,6 +210,13 @@ export default function DashboardScreen() {
   const [simVib, setSimVib] = useState("1.4");
   const [simLoading, setSimLoading] = useState(false);
   const [simResult, setSimResult] = useState<SimulateResult | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Tick every second so live/stale detection stays accurate
+  useEffect(() => {
+    const clock = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(clock);
+  }, []);
 
   // Header live pulse animation
   const headerPulse = useRef(new Animated.Value(0)).current;
@@ -294,21 +344,23 @@ export default function DashboardScreen() {
     outputRange: [0.6, 0.15, 0],
   });
 
+  const latestMs = latest?.timestamp ? new Date(latest.timestamp).getTime() : NaN;
+  const isDataFresh =
+    !notice && !Number.isNaN(latestMs) && Math.abs(nowMs - latestMs) <= 15000;
+
   return (
     <SafeAreaView style={styles.safe}>
       {/* HEADER */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>IoT</Text>
-          </View>
+          <AIoTGuardLogo />
           <View>
             <Text style={styles.headerTitle}>
               AIoT Guard · {latest?.device_id ?? DEFAULT_DEVICE_ID}
             </Text>
             <View style={styles.liveRow}>
               <View style={styles.pulseWrap}>
-                {!notice ? (
+                {isDataFresh ? (
                   <Animated.View
                     style={[
                       styles.pulseRing,
@@ -323,13 +375,18 @@ export default function DashboardScreen() {
                 <View
                   style={[
                     styles.liveDot,
-                    { backgroundColor: notice ? "#f59e0b" : "#10b981" },
+                    { backgroundColor: isDataFresh ? "#10b981" : "#f59e0b" },
                   ]}
                 />
               </View>
               <Text style={styles.headerSub}>
-                {notice ? "Đang đồng bộ" : "Online"}
-                {latest?.timestamp ? ` · ${formatTime(latest.timestamp)}` : ""}
+                {notice
+                  ? "Đang đồng bộ..."
+                  : isDataFresh
+                  ? `Trực tuyến · ${formatTime(latest?.timestamp)}`
+                  : latest?.timestamp
+                  ? `Tạm dừng · Cuối ${formatTime(latest.timestamp)}`
+                  : "Chờ tín hiệu..."}
               </Text>
             </View>
           </View>
@@ -463,7 +520,7 @@ export default function DashboardScreen() {
               />
               <View style={styles.heroRight}>
                 <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>Đánh giá Dual-Model AI</Text>
+                  <Text style={styles.cardTitle}>Dual-Model AI</Text>
                   <View
                     style={[
                       styles.miniPill,
@@ -547,7 +604,7 @@ export default function DashboardScreen() {
                   value={relayOn}
                   disabled={submitting}
                   onValueChange={handleRelayToggle}
-                  trackColor={{ false: "#cbd5e1", true: "#0284c7" }}
+                  trackColor={{ false: "#cbd5e1", true: "#2563eb" }}
                   thumbColor="#ffffff"
                 />
               </View>
@@ -938,15 +995,6 @@ const styles = StyleSheet.create({
     borderBottomColor: "#e2e8f0",
   },
   headerLeft: { flexDirection: "row", alignItems: "center", gap: 10 },
-  logoBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: "#0284c7",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  logoText: { color: "#ffffff", fontWeight: "800", fontSize: 13 },
   headerTitle: { fontSize: 15.5, fontWeight: "800", color: "#0f172a" },
   liveRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 },
   pulseWrap: {
@@ -1124,7 +1172,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   btnPrimary: {
-    backgroundColor: "#0284c7",
+    backgroundColor: "#1d4ed8",
     paddingVertical: 12,
     borderRadius: 11,
     alignItems: "center",
@@ -1148,14 +1196,14 @@ const styles = StyleSheet.create({
   alertMetaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   statusTag: { fontSize: 11.5, fontWeight: "700" },
   csvBtn: {
-    backgroundColor: "#e0f2fe",
+    backgroundColor: "#eff6ff",
     borderWidth: 1,
-    borderColor: "#7dd3fc",
+    borderColor: "#bfdbfe",
     paddingHorizontal: 11,
     paddingVertical: 4,
     borderRadius: 999,
   },
-  csvBtnText: { fontSize: 11.5, fontWeight: "700", color: "#0369a1" },
+  csvBtnText: { fontSize: 11.5, fontWeight: "700", color: "#1d4ed8" },
 
   tabBar: {
     flexDirection: "row",
@@ -1174,10 +1222,10 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 11,
   },
-  tabActive: { backgroundColor: "#e0f2fe" },
+  tabActive: { backgroundColor: "#eff6ff" },
   tabTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   tabLabel: { fontSize: 13.5, fontWeight: "700", color: "#64748b" },
-  tabLabelActive: { color: "#0284c7", fontWeight: "800" },
+  tabLabelActive: { color: "#1d4ed8", fontWeight: "800" },
   tabBadge: {
     backgroundColor: "#dc2626",
     borderRadius: 999,
