@@ -32,6 +32,7 @@ const TEMP_MAX = 90;
 const VIB_MIN = 0.0;
 const VIB_MAX = 2.5;
 const PLOT_HEIGHT = 178;
+const PAD_X = 8;
 const PAD_TOP = 14;
 const PAD_BOTTOM = 12;
 const INNER_HEIGHT = PLOT_HEIGHT - PAD_TOP - PAD_BOTTOM;
@@ -158,7 +159,8 @@ export default function RealtimeDualChart({
 
   const stepX = useMemo(() => {
     const count = Math.max(2, series.length);
-    return plotWidth / (count - 1);
+    const innerW = Math.max(20, plotWidth - PAD_X * 2);
+    return innerW / (count - 1);
   }, [plotWidth, series.length]);
 
   useEffect(() => {
@@ -188,8 +190,9 @@ export default function RealtimeDualChart({
     const n = series.length;
     if (n === 0) return { tempPoints: tPts, vibPoints: vPts };
 
+    const innerW = Math.max(20, plotWidth - PAD_X * 2);
     series.forEach((pt, idx) => {
-      const x = n === 1 ? plotWidth / 2 : (idx / (n - 1)) * plotWidth;
+      const x = n === 1 ? plotWidth / 2 : PAD_X + (idx / (n - 1)) * innerW;
       const tNorm = clamp((pt.temperature - TEMP_MIN) / (TEMP_MAX - TEMP_MIN), 0, 1);
       const vNorm = clamp((pt.vibration_rms - VIB_MIN) / (VIB_MAX - VIB_MIN), 0, 1);
       tPts.push({ x, y: PAD_TOP + INNER_HEIGHT * (1 - tNorm) });

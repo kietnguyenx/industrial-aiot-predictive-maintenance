@@ -324,9 +324,9 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
     width: Math.ceil(Dimensions.get("window").width),
     height: 180,
   }));
-  const [aiHeroSize, setAiHeroSize] = useState(() => ({
+  const [aiHeaderSize, setAiHeaderSize] = useState(() => ({
     width: Math.ceil(Dimensions.get("window").width),
-    height: 64,
+    height: 112,
   }));
 
   const handleMonitorHeroLayout = (e: LayoutChangeEvent) => {
@@ -337,11 +337,11 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
     }
   };
 
-  const handleAiHeroLayout = (e: LayoutChangeEvent) => {
+  const handleAiHeaderLayout = (e: LayoutChangeEvent) => {
     const w = Math.ceil(e.nativeEvent.layout.width);
     const h = Math.ceil(e.nativeEvent.layout.height);
-    if (w > 0 && h > 0 && (w !== aiHeroSize.width || h !== aiHeroSize.height)) {
-      setAiHeroSize({ width: w, height: h });
+    if (w > 0 && h > 0 && (w !== aiHeaderSize.width || h !== aiHeaderSize.height)) {
+      setAiHeaderSize({ width: w, height: h });
     }
   };
 
@@ -655,8 +655,44 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
   return (
     <View style={styles.root}>
       {/* STICKY NAVY TOP BAR */}
-      <View style={styles.topBarSafe}>
-        <View style={styles.topBar}>
+      <View
+        style={[
+          styles.topBarSafe,
+          activeTab === "ai" && styles.topBarSafeAi,
+        ]}
+        onLayout={activeTab === "ai" ? handleAiHeaderLayout : undefined}
+      >
+        {activeTab === "ai" ? (
+          <Svg
+            width={aiHeaderSize.width}
+            height={aiHeaderSize.height}
+            viewBox={`0 0 ${aiHeaderSize.width} ${aiHeaderSize.height}`}
+            preserveAspectRatio="none"
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          >
+            <Defs>
+              <SvgLinearGradient id="aiTopGrad" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor="#0B1630" />
+                <Stop offset="100%" stopColor="#132859" />
+              </SvgLinearGradient>
+            </Defs>
+            <Rect
+              x={0}
+              y={0}
+              width={aiHeaderSize.width}
+              height={aiHeaderSize.height}
+              fill="url(#aiTopGrad)"
+            />
+          </Svg>
+        ) : null}
+
+        <View
+          style={[
+            styles.topBar,
+            activeTab === "ai" && styles.topBarTransparent,
+          ]}
+        >
           {activeTab === "monitor" ? (
             <View style={styles.topBarLeft}>
               <AIoTGuardLogo size={34} />
@@ -709,9 +745,6 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
               <View style={styles.topTitleWrap}>
                 <Text style={styles.topTitle} numberOfLines={1}>
                   AI &amp; Sự cố
-                </Text>
-                <Text style={styles.topSub} numberOfLines={1}>
-                  {deviceId} · {alerts.length} sự cố ghi nhận
                 </Text>
               </View>
             </View>
@@ -778,9 +811,10 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
                   pointerEvents="none"
                 >
                   <Defs>
-                    <SvgLinearGradient id="dashHeroGrad" x1="0" y1="0" x2="0.3" y2="1">
+                    <SvgLinearGradient id="dashHeroGrad" x1="0" y1="0" x2="0" y2="1">
                       <Stop offset="0%" stopColor="#0B1630" />
-                      <Stop offset="55%" stopColor="#132859" />
+                      <Stop offset="22%" stopColor="#0B1630" />
+                      <Stop offset="62%" stopColor="#132859" />
                       <Stop offset="100%" stopColor="#1D4ED8" />
                     </SvgLinearGradient>
                   </Defs>
@@ -1019,38 +1053,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
               </View>
             </>
           ) : (
-            <>
-              {/* COMPACT CURVED NAVY HEADER FOR TAB AI & SỰ CỐ */}
-              <View style={styles.aiHeroPanel} onLayout={handleAiHeroLayout}>
-                <Svg
-                  width={aiHeroSize.width}
-                  height={aiHeroSize.height}
-                  viewBox={`0 0 ${aiHeroSize.width} ${aiHeroSize.height}`}
-                  preserveAspectRatio="none"
-                  style={StyleSheet.absoluteFill}
-                  pointerEvents="none"
-                >
-                  <Defs>
-                    <SvgLinearGradient id="aiHeroGrad" x1="0" y1="0" x2="0.3" y2="1">
-                      <Stop offset="0%" stopColor="#0B1630" />
-                      <Stop offset="60%" stopColor="#132859" />
-                      <Stop offset="100%" stopColor="#1D4ED8" />
-                    </SvgLinearGradient>
-                  </Defs>
-                  <Rect
-                    x={0}
-                    y={0}
-                    width={aiHeroSize.width}
-                    height={aiHeroSize.height}
-                    fill="url(#aiHeroGrad)"
-                  />
-                </Svg>
-                <Text style={styles.aiHeroSub}>
-                  Giả lập What-If · Xác nhận bảo trì · Nhật ký sự cố
-                </Text>
-              </View>
-
-              <View style={styles.aiBentoBody}>
+            <View style={styles.aiBentoBody}>
                 {notice ? (
                   <View style={styles.noticePill}>
                     <Text style={styles.noticeText}>{notice}</Text>
@@ -1278,14 +1281,13 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
                     </>
                   )}
                 </View>
-              </View>
-            </>
+            </View>
           )}
         </ScrollView>
       </Animated.View>
 
       {/* FLOATING PILL BOTTOM BAR */}
-      <SafeAreaView style={styles.floatingBarSafe}>
+      <View style={styles.floatingBarSafe}>
         <View style={styles.floatingBarWrap}>
           <View style={styles.floatingPill}>
             <TouchableOpacity
@@ -1334,7 +1336,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
             </TouchableOpacity>
           </View>
         </View>
-      </SafeAreaView>
+      </View>
 
       {/* CLEAN ACCOUNT BOTTOM SHEET */}
       <Modal
@@ -1761,6 +1763,18 @@ const bentoShadow = Platform.select({
   },
 });
 
+const floatingCardShadow = Platform.select({
+  ios: {
+    shadowColor: "#0f172a",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+  },
+  android: {
+    elevation: 6,
+  },
+});
+
 const floatingShadow = Platform.select({
   ios: {
     shadowColor: "#0f172a",
@@ -1788,10 +1802,19 @@ const styles = StyleSheet.create({
   // Sticky Navy Top Bar (Zero seam into curved hero below)
   topBarSafe: {
     backgroundColor: "#0B1630",
+    borderBottomWidth: 0,
+    elevation: 0,
+    shadowOpacity: 0,
     paddingTop:
-      Platform.OS === "ios"
-        ? 48
-        : (StatusBar.currentHeight ?? 24) + 4,
+      Platform.OS === "android"
+        ? (StatusBar.currentHeight ?? 24) + 10
+        : 48,
+  },
+  topBarSafeAi: {
+    overflow: "hidden",
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+    paddingBottom: 4,
   },
   topBar: {
     flexDirection: "row",
@@ -1801,6 +1824,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     gap: 10,
     backgroundColor: "#0B1630",
+  },
+  topBarTransparent: {
+    backgroundColor: "transparent",
   },
   topBarLeft: {
     flex: 1,
@@ -1881,6 +1907,8 @@ const styles = StyleSheet.create({
     paddingTop: 6,
     paddingBottom: 40,
     backgroundColor: "#0B1630",
+    zIndex: 1,
+    elevation: 2,
   },
   glassHeroCard: {
     flexDirection: "row",
@@ -1955,32 +1983,17 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
 
-  // Curved Navy Header (AI Tab)
-  aiHeroPanel: {
-    overflow: "hidden",
-    borderBottomLeftRadius: 26,
-    borderBottomRightRadius: 26,
-    paddingHorizontal: 16,
-    paddingTop: 2,
-    paddingBottom: 26,
-    backgroundColor: "#0B1630",
-  },
-  aiHeroSub: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: "rgba(226, 232, 240, 0.8)",
-  },
-
   // Bento Layout
   bentoBody: {
     paddingHorizontal: 14,
     gap: 12,
     marginTop: -22,
+    zIndex: 10,
   },
   aiBentoBody: {
+    paddingTop: 14,
     paddingHorizontal: 14,
     gap: 12,
-    marginTop: -14,
   },
 
   noticePill: {
@@ -1999,6 +2012,7 @@ const styles = StyleSheet.create({
   sensorRow: {
     flexDirection: "row",
     gap: 12,
+    zIndex: 10,
   },
   sensorCard: {
     flex: 1,
@@ -2006,7 +2020,8 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 14,
     gap: 6,
-    ...bentoShadow,
+    zIndex: 10,
+    ...floatingCardShadow,
   },
   sensorLabel: {
     fontSize: 12,
@@ -2214,7 +2229,7 @@ const styles = StyleSheet.create({
   floatingBarWrap: {
     paddingHorizontal: 16,
     paddingTop: 6,
-    paddingBottom: Platform.OS === "ios" ? 8 : 12,
+    paddingBottom: Platform.OS === "ios" ? 18 : 14,
   },
   floatingPill: {
     flexDirection: "row",

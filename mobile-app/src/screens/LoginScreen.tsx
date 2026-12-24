@@ -468,7 +468,7 @@ const softShadow = Platform.select({
     shadowRadius: 24,
   },
   android: {
-    elevation: 4,
+    elevation: 6,
   },
 });
 
@@ -502,15 +502,18 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 34,
     borderBottomRightRadius: 34,
     paddingTop:
-      Platform.OS === "ios"
-        ? 68
-        : (StatusBar.currentHeight ?? 24) + 28,
+      Platform.OS === "android"
+        ? (StatusBar.currentHeight ?? 24) + 10
+        : 68,
     paddingBottom: 56,
     paddingHorizontal: 24,
     backgroundColor: "#0B1630",
+    elevation: 0,
+    zIndex: 1,
   },
   heroContent: {
     alignItems: "center",
+    paddingTop: Platform.OS === "android" ? 14 : 0,
     gap: 8,
   },
   logoFrame: {
@@ -536,12 +539,14 @@ const styles = StyleSheet.create({
     marginTop: -28,
     paddingHorizontal: 18,
     gap: 18,
+    zIndex: 10,
   },
   card: {
     backgroundColor: "#ffffff",
     borderRadius: 24,
     padding: 20,
     gap: 14,
+    zIndex: 10,
     ...softShadow,
   },
 
