@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Dimensions,
   KeyboardAvoidingView,
+  LayoutChangeEvent,
   Platform,
   ScrollView,
   StatusBar,
@@ -84,6 +86,18 @@ export default function LoginScreen({
   >(undefined);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialMessage);
+  const [heroSize, setHeroSize] = useState(() => ({
+    width: Math.ceil(Dimensions.get("window").width),
+    height: 280,
+  }));
+
+  const handleHeroLayout = (e: LayoutChangeEvent) => {
+    const w = Math.ceil(e.nativeEvent.layout.width);
+    const h = Math.ceil(e.nativeEvent.layout.height);
+    if (w > 0 && h > 0 && (w !== heroSize.width || h !== heroSize.height)) {
+      setHeroSize({ width: w, height: h });
+    }
+  };
 
   const usernameInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const passwordInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
@@ -201,13 +215,14 @@ export default function LoginScreen({
           bounces={false}
         >
           {/* SEAMLESS CURVED NAVY TOP HERO */}
-          <View style={styles.heroWrap}>
+          <View style={styles.heroWrap} onLayout={handleHeroLayout}>
             <Svg
-              width="100%"
-              height="100%"
-              viewBox="0 0 100 100"
+              width={heroSize.width}
+              height={heroSize.height}
+              viewBox={`0 0 ${heroSize.width} ${heroSize.height}`}
               preserveAspectRatio="none"
               style={StyleSheet.absoluteFill}
+              pointerEvents="none"
             >
               <Defs>
                 <SvgLinearGradient id="loginHeroGrad" x1="0" y1="0" x2="0.35" y2="1">
@@ -216,7 +231,13 @@ export default function LoginScreen({
                   <Stop offset="100%" stopColor="#1D4ED8" />
                 </SvgLinearGradient>
               </Defs>
-              <Rect x="0" y="0" width="100" height="100" fill="url(#loginHeroGrad)" />
+              <Rect
+                x={0}
+                y={0}
+                width={heroSize.width}
+                height={heroSize.height}
+                fill="url(#loginHeroGrad)"
+              />
             </Svg>
 
             <View style={styles.heroContent}>

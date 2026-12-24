@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  Dimensions,
   Easing,
+  LayoutChangeEvent,
   Linking,
   Modal,
   Platform,
@@ -222,12 +224,20 @@ function MiniSparkline({
   minBound: number;
   maxBound: number;
 }) {
-  const width = 120;
+  const [sparkWidth, setSparkWidth] = useState(120);
   const height = 28;
   const padY = 4;
   const innerH = height - padY * 2;
 
+  const handleSparkLayout = (e: LayoutChangeEvent) => {
+    const w = Math.ceil(e.nativeEvent.layout.width);
+    if (w > 20 && Math.abs(w - sparkWidth) > 1) {
+      setSparkWidth(w);
+    }
+  };
+
   const { linePath, areaPath } = useMemo(() => {
+    const width = sparkWidth;
     const pts = values.slice(-10);
     if (pts.length === 0) {
       const midY = height / 2;
@@ -268,11 +278,17 @@ function MiniSparkline({
 
     const area = `${d} L ${width} ${height} L 0 ${height} Z`;
     return { linePath: d, areaPath: area };
-  }, [values, minBound, maxBound, innerH]);
+  }, [values, minBound, maxBound, innerH, sparkWidth]);
 
   return (
-    <View style={styles.sparkWrap}>
-      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
+    <View style={styles.sparkWrap} onLayout={handleSparkLayout}>
+      <Svg
+        width={sparkWidth}
+        height={height}
+        viewBox={`0 0 ${sparkWidth} ${height}`}
+        preserveAspectRatio="none"
+        pointerEvents="none"
+      >
         <Defs>
           <SvgLinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0%" stopColor={color} stopOpacity="0.22" />
@@ -303,6 +319,31 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
+
+  const [monitorHeroSize, setMonitorHeroSize] = useState(() => ({
+    width: Math.ceil(Dimensions.get("window").width),
+    height: 180,
+  }));
+  const [aiHeroSize, setAiHeroSize] = useState(() => ({
+    width: Math.ceil(Dimensions.get("window").width),
+    height: 64,
+  }));
+
+  const handleMonitorHeroLayout = (e: LayoutChangeEvent) => {
+    const w = Math.ceil(e.nativeEvent.layout.width);
+    const h = Math.ceil(e.nativeEvent.layout.height);
+    if (w > 0 && h > 0 && (w !== monitorHeroSize.width || h !== monitorHeroSize.height)) {
+      setMonitorHeroSize({ width: w, height: h });
+    }
+  };
+
+  const handleAiHeroLayout = (e: LayoutChangeEvent) => {
+    const w = Math.ceil(e.nativeEvent.layout.width);
+    const h = Math.ceil(e.nativeEvent.layout.height);
+    if (w > 0 && h > 0 && (w !== aiHeroSize.width || h !== aiHeroSize.height)) {
+      setAiHeroSize({ width: w, height: h });
+    }
+  };
 
   const logoutTriggeredRef = useRef(false);
 
@@ -727,13 +768,14 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
           {activeTab === "monitor" ? (
             <>
               {/* SEAMLESS CURVED NAVY HERO PANEL */}
-              <View style={styles.heroPanel}>
+              <View style={styles.heroPanel} onLayout={handleMonitorHeroLayout}>
                 <Svg
-                  width="100%"
-                  height="100%"
-                  viewBox="0 0 100 100"
+                  width={monitorHeroSize.width}
+                  height={monitorHeroSize.height}
+                  viewBox={`0 0 ${monitorHeroSize.width} ${monitorHeroSize.height}`}
                   preserveAspectRatio="none"
                   style={StyleSheet.absoluteFill}
+                  pointerEvents="none"
                 >
                   <Defs>
                     <SvgLinearGradient id="dashHeroGrad" x1="0" y1="0" x2="0.3" y2="1">
@@ -742,7 +784,13 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
                       <Stop offset="100%" stopColor="#1D4ED8" />
                     </SvgLinearGradient>
                   </Defs>
-                  <Rect x="0" y="0" width="100" height="100" fill="url(#dashHeroGrad)" />
+                  <Rect
+                    x={0}
+                    y={0}
+                    width={monitorHeroSize.width}
+                    height={monitorHeroSize.height}
+                    fill="url(#dashHeroGrad)"
+                  />
                 </Svg>
 
                 <View style={styles.glassHeroCard}>
@@ -973,13 +1021,14 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
           ) : (
             <>
               {/* COMPACT CURVED NAVY HEADER FOR TAB AI & SỰ CỐ */}
-              <View style={styles.aiHeroPanel}>
+              <View style={styles.aiHeroPanel} onLayout={handleAiHeroLayout}>
                 <Svg
-                  width="100%"
-                  height="100%"
-                  viewBox="0 0 100 100"
+                  width={aiHeroSize.width}
+                  height={aiHeroSize.height}
+                  viewBox={`0 0 ${aiHeroSize.width} ${aiHeroSize.height}`}
                   preserveAspectRatio="none"
                   style={StyleSheet.absoluteFill}
+                  pointerEvents="none"
                 >
                   <Defs>
                     <SvgLinearGradient id="aiHeroGrad" x1="0" y1="0" x2="0.3" y2="1">
@@ -988,7 +1037,13 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
                       <Stop offset="100%" stopColor="#1D4ED8" />
                     </SvgLinearGradient>
                   </Defs>
-                  <Rect x="0" y="0" width="100" height="100" fill="url(#aiHeroGrad)" />
+                  <Rect
+                    x={0}
+                    y={0}
+                    width={aiHeroSize.width}
+                    height={aiHeroSize.height}
+                    fill="url(#aiHeroGrad)"
+                  />
                 </Svg>
                 <Text style={styles.aiHeroSub}>
                   Giả lập What-If · Xác nhận bảo trì · Nhật ký sự cố
