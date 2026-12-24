@@ -1,5 +1,21 @@
 export type HealthStatus = "NORMAL" | "WARNING" | "DANGER";
 
+export type UserRole = "admin" | "staff";
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  full_name: string;
+  role: UserRole;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: AuthUser;
+}
+
 export interface TelemetryLatest {
   device_id: string;
   temperature: number;

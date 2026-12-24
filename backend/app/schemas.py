@@ -73,3 +73,32 @@ class SimulateOut(BaseModel):
     vib_contribution_pct: int
     temp_contribution_pct: int
     recommendation: str
+
+
+# AUTH & RBAC Schemas
+class LoginIn(BaseModel):
+    username: str = Field(..., min_length=1, max_length=50)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+    full_name: str
+    role: str
+
+
+class LoginOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: UserOut
+
+
+class UserAdminOut(BaseModel):
+    id: int
+    username: str
+    full_name: str
+    role: str
+    is_active: bool
+    created_at: datetime

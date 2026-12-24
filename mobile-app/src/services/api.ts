@@ -1,11 +1,55 @@
-import { AlertItem, ControlRelayRequest, SimulateResult, TelemetryLatest, TelemetryPoint } from "../types/telemetry";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  AlertItem,
+  AuthUser,
+  ControlRelayRequest,
+  LoginResponse,
+  SimulateResult,
+  TelemetryLatest,
+  TelemetryPoint,
+} from "../types/telemetry";
 import { DEFAULT_DEVICE_ID, MOCK_ALERTS, MOCK_HISTORY, MOCK_LATEST } from "./mockData";
 
 export const API_BASE_URL = "https://industrial-aiot-predictive-maintenance.onrender.com/api/v1";
 export const USE_MOCK = false;
 
+const AUTH_TOKEN_KEY = "@aiot_guard_auth_token";
+const AUTH_USER_KEY = "@aiot_guard_auth_user";
+
+export type ApiErrorCode = "AUTH_EXPIRED" | "FORBIDDEN" | "NETWORK" | "HTTP_ERROR";
+
+export class ApiError extends Error {
+  code: ApiErrorCode;
+  status?: number;
+
+  constructor(message: string, code: ApiErrorCode, status?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function isAuthExpiredError(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "AUTH_EXPIRED";
+}
+
+export function isForbiddenError(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "FORBIDDEN";
+}
+
+export interface StoredSession {
+  token: string;
+  user: AuthUser | null;
+}
+
+let inMemoryToken: string | null = null;
 let mockState: TelemetryLatest = { ...MOCK_LATEST };
 let mockAlerts: AlertItem[] = [...MOCK_ALERTS];
+
+export function getAuthToken(): string | null {
+  return inMemoryToken;
+}
 
 function deriveStatus(score: number): "NORMAL" | "WARNING" | "DANGER" {
   if (score >= 75) return "NORMAL";
@@ -13,14 +57,215 @@ function deriveStatus(score: number): "NORMAL" | "WARNING" | "DANGER" {
   return "DANGER";
 }
 
+async function extractErrorDetail(res: Response): Promise<string | null> {
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string" && data.detail.trim()) {
+      return data.detail.trim();
+    }
+    if (typeof data?.message === "string" && data.message.trim()) {
+      return data.message.trim();
+    }
+  } catch {
+    // Ignore non-JSON error body
+  }
+  return null;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 15000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(
+      "Không thể kết nối đến máy chủ AIoT. Server có thể đang khởi động lại, vui lòng thử lại sau vài giây.",
+      "NETWORK"
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildAuthHeaders(
+  extra: Record<string, string> = {},
+  tokenOverride?: string | null
+): Record<string, string> {
+  const token = tokenOverride ?? inMemoryToken;
+  const headers: Record<string, string> = { ...extra };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function handleProtectedResponse<T>(
+  res: Response,
+  endpointLabel: string
+): Promise<T> {
+  if (res.ok) {
+    return res.json();
+  }
+
+  const detail = await extractErrorDetail(res);
+
+  if (res.status === 401) {
+    throw new ApiError(
+      detail || "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+      "AUTH_EXPIRED",
+      401
+    );
+  }
+  if (res.status === 403) {
+    throw new ApiError(
+      detail || "Chỉ tài khoản Admin mới có quyền thực hiện thao tác này.",
+      "FORBIDDEN",
+      403
+    );
+  }
+
+  throw new ApiError(
+    detail || `${endpointLabel} failed (${res.status})`,
+    "HTTP_ERROR",
+    res.status
+  );
+}
+
+export async function login(username: string, password: string): Promise<LoginResponse> {
+  const res = await fetchWithTimeout(
+    `${API_BASE_URL}/auth/login`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: username.trim(),
+        password,
+      }),
+    },
+    25000
+  );
+
+  if (!res.ok) {
+    const detail = await extractErrorDetail(res);
+    if (res.status === 401 || res.status === 400) {
+      throw new ApiError(
+        detail || "Tên đăng nhập hoặc mật khẩu không chính xác.",
+        "HTTP_ERROR",
+        res.status
+      );
+    }
+    throw new ApiError(
+      detail || `Đăng nhập thất bại (HTTP ${res.status}). Vui lòng thử lại.`,
+      "HTTP_ERROR",
+      res.status
+    );
+  }
+
+  const data: LoginResponse = await res.json();
+  inMemoryToken = data.access_token;
+  await AsyncStorage.multiSet([
+    [AUTH_TOKEN_KEY, data.access_token],
+    [AUTH_USER_KEY, JSON.stringify(data.user)],
+  ]);
+  return data;
+}
+
+export async function fetchCurrentUser(token?: string): Promise<AuthUser> {
+  const effectiveToken = token ?? inMemoryToken;
+  if (!effectiveToken) {
+    throw new ApiError("Chưa có phiên đăng nhập.", "AUTH_EXPIRED", 401);
+  }
+
+  const res = await fetchWithTimeout(
+    `${API_BASE_URL}/auth/me`,
+    {
+      method: "GET",
+      headers: buildAuthHeaders({}, effectiveToken),
+    },
+    12000
+  );
+
+  const user = await handleProtectedResponse<AuthUser>(res, "GET /auth/me");
+  inMemoryToken = effectiveToken;
+  try {
+    await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+  } catch {
+    // Non-fatal cache write failure
+  }
+  return user;
+}
+
+export async function loadStoredSession(): Promise<StoredSession | null> {
+  try {
+    const entries = await AsyncStorage.multiGet([AUTH_TOKEN_KEY, AUTH_USER_KEY]);
+    const token = entries[0]?.[1] ?? null;
+    const rawUser = entries[1]?.[1] ?? null;
+
+    if (!token) {
+      inMemoryToken = null;
+      return null;
+    }
+
+    inMemoryToken = token;
+    let user: AuthUser | null = null;
+    if (rawUser) {
+      try {
+        const parsed = JSON.parse(rawUser);
+        if (
+          parsed &&
+          typeof parsed.id === "number" &&
+          typeof parsed.username === "string" &&
+          typeof parsed.full_name === "string" &&
+          (parsed.role === "admin" || parsed.role === "staff")
+        ) {
+          user = parsed as AuthUser;
+        }
+      } catch {
+        user = null;
+      }
+    }
+
+    return { token, user };
+  } catch {
+    inMemoryToken = null;
+    return null;
+  }
+}
+
+export async function clearStoredSession(): Promise<void> {
+  inMemoryToken = null;
+  try {
+    await AsyncStorage.multiRemove([AUTH_TOKEN_KEY, AUTH_USER_KEY]);
+  } catch {
+    // Ignore storage cleanup errors
+  }
+}
+
+export function getExportCsvUrl(deviceId = DEFAULT_DEVICE_ID): string {
+  const base = `${API_BASE_URL}/export/csv?device_id=${encodeURIComponent(deviceId)}`;
+  if (!inMemoryToken) {
+    return base;
+  }
+  return `${base}&token=${encodeURIComponent(inMemoryToken)}`;
+}
+
 export async function getLatestTelemetry(deviceId = DEFAULT_DEVICE_ID): Promise<TelemetryLatest> {
   if (USE_MOCK) {
     return { ...mockState, device_id: deviceId, timestamp: new Date().toISOString() };
   }
 
-  const res = await fetch(`${API_BASE_URL}/telemetry/latest?device_id=${encodeURIComponent(deviceId)}`);
-  if (!res.ok) throw new Error(`GET /telemetry/latest failed (${res.status})`);
-  return res.json();
+  const res = await fetchWithTimeout(
+    `${API_BASE_URL}/telemetry/latest?device_id=${encodeURIComponent(deviceId)}`,
+    {
+      headers: buildAuthHeaders(),
+    }
+  );
+  return handleProtectedResponse<TelemetryLatest>(res, "GET /telemetry/latest");
 }
 
 export async function getTelemetryHistory(
@@ -31,11 +276,13 @@ export async function getTelemetryHistory(
     return MOCK_HISTORY.slice(-limit);
   }
 
-  const res = await fetch(
-    `${API_BASE_URL}/telemetry/history?device_id=${encodeURIComponent(deviceId)}&limit=${limit}`
+  const res = await fetchWithTimeout(
+    `${API_BASE_URL}/telemetry/history?device_id=${encodeURIComponent(deviceId)}&limit=${limit}`,
+    {
+      headers: buildAuthHeaders(),
+    }
   );
-  if (!res.ok) throw new Error(`GET /telemetry/history failed (${res.status})`);
-  const data = await res.json();
+  const data = await handleProtectedResponse<any>(res, "GET /telemetry/history");
   return Array.isArray(data) ? data : data.items ?? [];
 }
 
@@ -44,9 +291,13 @@ export async function getAlerts(deviceId = DEFAULT_DEVICE_ID): Promise<AlertItem
     return [...mockAlerts];
   }
 
-  const res = await fetch(`${API_BASE_URL}/alerts?device_id=${encodeURIComponent(deviceId)}`);
-  if (!res.ok) throw new Error(`GET /alerts failed (${res.status})`);
-  const data = await res.json();
+  const res = await fetchWithTimeout(
+    `${API_BASE_URL}/alerts?device_id=${encodeURIComponent(deviceId)}`,
+    {
+      headers: buildAuthHeaders(),
+    }
+  );
+  const data = await handleProtectedResponse<any>(res, "GET /alerts");
   const list = Array.isArray(data) ? data : data.items ?? [];
   return list.map((item: any) => ({
     id: String(item.id),
@@ -86,31 +337,29 @@ export async function controlRelay(payload: ControlRelayRequest): Promise<Teleme
     return { ...mockState };
   }
 
-  const res = await fetch(`${API_BASE_URL}/control/relay`, {
+  const res = await fetchWithTimeout(`${API_BASE_URL}/control/relay`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       device_id: payload.device_id || DEFAULT_DEVICE_ID,
       relay_command: payload.relay_state ?? true,
       note: payload.note ?? "Đã kiểm tra và bảo trì thiết bị",
     }),
   });
-  if (!res.ok) throw new Error(`POST /control/relay failed (${res.status})`);
-  return res.json();
+  return handleProtectedResponse<TelemetryLatest>(res, "POST /control/relay");
 }
 
 export async function simulatePrediction(
   temperature: number,
   vibrationRms: number
 ): Promise<SimulateResult> {
-  const res = await fetch(`${API_BASE_URL}/predict/simulate`, {
+  const res = await fetchWithTimeout(`${API_BASE_URL}/predict/simulate`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       temperature,
       vibration_rms: vibrationRms,
     }),
   });
-  if (!res.ok) throw new Error(`POST /predict/simulate failed (${res.status})`);
-  return res.json();
+  return handleProtectedResponse<SimulateResult>(res, "POST /predict/simulate");
 }

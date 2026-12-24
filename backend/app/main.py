@@ -1,4 +1,6 @@
+from contextlib import asynccontextmanager
 import csv
+import hmac
 import io
 import json
 import os
@@ -6,14 +8,32 @@ import smtplib
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
-from typing import Dict, List
-from fastapi import BackgroundTasks, FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from typing import Dict, List, Optional
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    Depends,
+    Header,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from .database import Base, engine, get_db
-from .models import TelemetryLog, IncidentAlert
+from .auth import (
+    INVALID_CREDENTIALS_DETAIL,
+    create_access_token,
+    get_current_user,
+    get_current_user_or_query,
+    get_jwt_expire_seconds,
+    require_admin,
+    seed_default_users,
+    verify_password,
+)
+from .database import Base, SessionLocal, engine, get_db
+from .models import TelemetryLog, IncidentAlert, User
 from .schemas import (
     TelemetryIn,
     TelemetryAck,
@@ -22,16 +42,40 @@ from .schemas import (
     RelayControlIn,
     SimulateIn,
     SimulateOut,
+    LoginIn,
+    LoginOut,
+    UserOut,
+    UserAdminOut,
 )
 from .ml_service import PredictiveMaintenanceAI
 
-# Tự động tạo 2 bảng trên Neon PostgreSQL nếu chưa có
+# Tự động tạo các bảng trên Neon PostgreSQL nếu chưa có & seed tài khoản mặc định
 Base.metadata.create_all(bind=engine)
+
+
+def _seed_on_startup() -> None:
+    db = SessionLocal()
+    try:
+        seed_default_users(db)
+    finally:
+        db.close()
+
+
+_seed_on_startup()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    _seed_on_startup()
+    yield
+
 
 app = FastAPI(
     title="AIoT Predictive Maintenance API",
-    description="Dual-Model AI (XGBoost + Isolation Forest) + Explainable AI (SHAP) + PostgreSQL",
-    version="1.0.0",
+    description="Dual-Model AI (XGBoost + Isolation Forest) + Explainable AI (SHAP) + PostgreSQL + JWT RBAC",
+    version="1.1.0",
+    lifespan=lifespan,
 )
 
 # Mở CORS để Mobile App (Expo) và Web gọi thoải mái
@@ -132,13 +176,81 @@ def root():
     return {"message": "AIoT Predictive Maintenance Backend is running!"}
 
 
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}
+
+
+# AUTH API 1: Đăng nhập nhận JWT (public)
+@app.post("/api/v1/auth/login", response_model=LoginOut)
+def login(credentials: LoginIn, db: Session = Depends(get_db)):
+    username = credentials.username.strip()
+    user = db.query(User).filter(User.username == username).first()
+    if not user or not verify_password(credentials.password, user.password_hash):
+        raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS_DETAIL)
+    if not user.is_active:
+        raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS_DETAIL)
+
+    expires_in = get_jwt_expire_seconds()
+    access_token = create_access_token(user, expires_in=expires_in)
+    return LoginOut(
+        access_token=access_token,
+        token_type="bearer",
+        expires_in=expires_in,
+        user=UserOut(
+            id=user.id,
+            username=user.username,
+            full_name=user.full_name,
+            role=user.role,
+        ),
+    )
+
+
+# AUTH API 2: Lấy thông tin người dùng hiện tại từ Bearer token
+@app.get("/api/v1/auth/me", response_model=UserOut)
+def get_me(current_user: User = Depends(get_current_user)):
+    return UserOut(
+        id=current_user.id,
+        username=current_user.username,
+        full_name=current_user.full_name,
+        role=current_user.role,
+    )
+
+
+# AUTH API 3: Danh sách tài khoản hệ thống (chỉ Admin)
+@app.get("/api/v1/auth/users", response_model=List[UserAdminOut])
+def list_users(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    users = db.query(User).order_by(User.id.asc()).all()
+    return [
+        UserAdminOut(
+            id=u.id,
+            username=u.username,
+            full_name=u.full_name,
+            role=u.role,
+            is_active=u.is_active,
+            created_at=u.created_at,
+        )
+        for u in users
+    ]
+
+
 # API 1: Wokwi ESP32 gửi dữ liệu cảm biến lên
 @app.post("/api/v1/telemetry", response_model=TelemetryAck)
 async def receive_telemetry(
     data: TelemetryIn,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    x_device_key: Optional[str] = Header(default=None, alias="X-Device-Key"),
 ):
+    device_api_key = os.getenv("DEVICE_API_KEY", "").strip()
+    if device_api_key:
+        if not x_device_key or not hmac.compare_digest(
+            x_device_key.encode("utf-8"), device_api_key.encode("utf-8")
+        ):
+            raise HTTPException(status_code=401, detail="Invalid device API key.")
     dev = data.device_id
     if dev not in relay_states:
         relay_states[dev] = True
@@ -238,7 +350,11 @@ async def receive_telemetry(
 
 # API 2: Mobile App lấy thông số mới nhất (kèm phân tích Dual-Model AI & XAI)
 @app.get("/api/v1/telemetry/latest", response_model=TelemetryOut)
-def get_latest_telemetry(device_id: str = "motor_01", db: Session = Depends(get_db)):
+def get_latest_telemetry(
+    device_id: str = "motor_01",
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
     log = (
         db.query(TelemetryLog)
         .filter(TelemetryLog.device_id == device_id)
@@ -274,7 +390,10 @@ def get_latest_telemetry(device_id: str = "motor_01", db: Session = Depends(get_
 # API 3: Mobile App lấy lịch sử vẽ biểu đồ (mặc định 30 điểm gần nhất)
 @app.get("/api/v1/telemetry/history", response_model=List[TelemetryOut])
 def get_telemetry_history(
-    device_id: str = "motor_01", limit: int = 30, db: Session = Depends(get_db)
+    device_id: str = "motor_01",
+    limit: int = 30,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
 ):
     logs = (
         db.query(TelemetryLog)
@@ -301,7 +420,12 @@ def get_telemetry_history(
 
 # API 4: Mobile App xem nhật ký sự cố
 @app.get("/api/v1/alerts", response_model=List[AlertOut])
-def get_alerts(device_id: str = "motor_01", limit: int = 30, db: Session = Depends(get_db)):
+def get_alerts(
+    device_id: str = "motor_01",
+    limit: int = 30,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
     alerts = (
         db.query(IncidentAlert)
         .filter(IncidentAlert.device_id == device_id)
@@ -325,18 +449,25 @@ def get_alerts(device_id: str = "motor_01", limit: int = 30, db: Session = Depen
     ]
 
 
-# API 5: Mobile App điều khiển bật/tắt Relay & Xác nhận bảo trì
+# API 5: Mobile App điều khiển bật/tắt Relay & Xác nhận bảo trì (chỉ Admin)
 @app.post("/api/v1/control/relay")
-def control_relay(cmd: RelayControlIn, db: Session = Depends(get_db)):
+def control_relay(
+    cmd: RelayControlIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
     dev = cmd.device_id
+    base_note = (cmd.note or "Đã kiểm tra và bảo trì thiết bị").strip()
+    audit_note = f"[{current_user.username}] {base_note}"
+
     relay_states[dev] = cmd.relay_command
     if cmd.relay_command:
         danger_streak[dev] = 0
         alert_email_sent[dev] = False
-        # Đánh dấu các cảnh báo chưa xử lý thành đã bảo trì
+        # Đánh dấu các cảnh báo chưa xử lý thành đã bảo trì kèm chữ ký người thao tác
         db.query(IncidentAlert).filter(
             IncidentAlert.device_id == dev, IncidentAlert.is_resolved == False
-        ).update({"is_resolved": True, "resolved_note": cmd.note})
+        ).update({"is_resolved": True, "resolved_note": audit_note})
         db.commit()
 
     return {
@@ -345,13 +476,18 @@ def control_relay(cmd: RelayControlIn, db: Session = Depends(get_db)):
         "message": "Đã cập nhật trạng thái Relay và ghi nhận bảo trì."
         if cmd.relay_command
         else "Đã ngắt Relay thủ công.",
+        "operated_by": current_user.username,
+        "note": audit_note,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
 # API 6: What-If AI Simulator (Giả lập dự đoán sự cố ngay trên App, không lưu DB / không ngắt Relay)
 @app.post("/api/v1/predict/simulate", response_model=SimulateOut)
-def simulate_prediction(req: SimulateIn):
+def simulate_prediction(
+    req: SimulateIn,
+    _current_user: User = Depends(get_current_user),
+):
     res = ai_engine.predict(
         "__simulator__", req.temperature, req.vibration_rms, update_window=False
     )
@@ -371,7 +507,10 @@ def simulate_prediction(req: SimulateIn):
 # API 7: Xuất báo cáo lịch sử vận hành ra file CSV (mở chuẩn tiếng Việt trên Excel)
 @app.get("/api/v1/export/csv")
 def export_telemetry_csv(
-    device_id: str = "motor_01", limit: int = 500, db: Session = Depends(get_db)
+    device_id: str = "motor_01",
+    limit: int = 500,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user_or_query),
 ):
     logs = (
         db.query(TelemetryLog)

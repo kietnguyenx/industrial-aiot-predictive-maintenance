@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Easing,
   Linking,
@@ -28,21 +29,30 @@ import Svg, {
 } from "react-native-svg";
 import RealtimeDualChart from "../components/RealtimeDualChart";
 import {
-  API_BASE_URL,
+  ApiError,
   controlRelay,
   getAlerts,
+  getExportCsvUrl,
   getLatestTelemetry,
   getTelemetryHistory,
+  isAuthExpiredError,
+  isForbiddenError,
   simulatePrediction,
 } from "../services/api";
 import { DEFAULT_DEVICE_ID } from "../services/mockData";
 import {
   AlertItem,
+  AuthUser,
   HealthStatus,
   SimulateResult,
   TelemetryLatest,
   TelemetryPoint,
 } from "../types/telemetry";
+
+interface DashboardScreenProps {
+  user: AuthUser;
+  onLogout: () => void;
+}
 
 type ActiveTab = "monitor" | "ai";
 
@@ -175,12 +185,13 @@ function HealthScoreRing({
           r={radius}
           stroke={color}
           strokeWidth={strokeWidth}
-          strokeDasharray={`${circumference} ${circumference}`}
+          strokeDasharray={[circumference, circumference]}
           strokeDashoffset={strokeDashoffset}
           strokeLinecap="round"
           fill="none"
-          rotation="-90"
-          origin={`${size / 2}, ${size / 2}`}
+          rotation={-90}
+          originX={size / 2}
+          originY={size / 2}
         />
       </Svg>
       <View style={styles.ringCenter}>
@@ -191,8 +202,34 @@ function HealthScoreRing({
   );
 }
 
-export default function DashboardScreen() {
+export default function DashboardScreen({ user, onLogout }: DashboardScreenProps) {
+  const isAdmin = user.role === "admin";
   const [activeTab, setActiveTab] = useState<ActiveTab>("monitor");
+  const logoutTriggeredRef = useRef(false);
+
+  const triggerAutoLogout = useCallback(() => {
+    if (logoutTriggeredRef.current) return;
+    logoutTriggeredRef.current = true;
+    onLogout();
+  }, [onLogout]);
+
+  const confirmLogout = useCallback(() => {
+    Alert.alert(
+      "Đăng xuất",
+      "Bạn có chắc chắn muốn đăng xuất khỏi hệ thống AIoT Guard?",
+      [
+        { text: "Hủy", style: "cancel" },
+        {
+          text: "Đăng xuất",
+          style: "destructive",
+          onPress: () => {
+            logoutTriggeredRef.current = true;
+            onLogout();
+          },
+        },
+      ]
+    );
+  }, [onLogout]);
 
   const [latest, setLatest] = useState<TelemetryLatest | null>(null);
   const [history, setHistory] = useState<TelemetryPoint[]>([]);
@@ -245,9 +282,15 @@ export default function DashboardScreen() {
       setAlerts(alertData);
       setNotice(null);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
+      if (isAuthExpiredError(err)) {
+        triggerAutoLogout();
+        return;
+      }
+      const isNotFound =
+        (err instanceof ApiError && err.status === 404) ||
+        (err instanceof Error && err.message.includes("404"));
       setNotice(
-        msg.includes("404")
+        isNotFound
           ? "Đang chờ tín hiệu đầu tiên từ Wokwi ESP32..."
           : "Đang kết nối lại máy chủ AI..."
       );
@@ -255,7 +298,7 @@ export default function DashboardScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [triggerAutoLogout]);
 
   useEffect(() => {
     loadAll();
@@ -264,6 +307,7 @@ export default function DashboardScreen() {
   }, [loadAll]);
 
   const handleRelayToggle = async (nextState: boolean) => {
+    if (!isAdmin) return;
     setSubmitting(true);
     try {
       await controlRelay({
@@ -272,14 +316,23 @@ export default function DashboardScreen() {
         note: note.trim() || (nextState ? "Bật nguồn thiết bị" : "Ngắt nguồn khẩn cấp"),
       });
       await loadAll();
-    } catch {
-      setNotice("Không gửi được lệnh Relay. Vui lòng thử lại.");
+    } catch (err) {
+      if (isAuthExpiredError(err)) {
+        triggerAutoLogout();
+        return;
+      }
+      if (isForbiddenError(err)) {
+        setNotice("Chỉ tài khoản Admin mới có quyền đóng/ngắt Relay.");
+      } else {
+        setNotice("Không gửi được lệnh Relay. Vui lòng thử lại.");
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleAckMaintenance = async () => {
+    if (!isAdmin) return;
     setSubmitting(true);
     try {
       await controlRelay({
@@ -290,8 +343,16 @@ export default function DashboardScreen() {
       });
       setNote("");
       await loadAll();
-    } catch {
-      setNotice("Xác nhận bảo trì thất bại.");
+    } catch (err) {
+      if (isAuthExpiredError(err)) {
+        triggerAutoLogout();
+        return;
+      }
+      if (isForbiddenError(err)) {
+        setNotice("Chỉ tài khoản Admin mới có quyền xác nhận bảo trì & bật Relay.");
+      } else {
+        setNotice("Xác nhận bảo trì thất bại.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -311,7 +372,11 @@ export default function DashboardScreen() {
     try {
       setNotice(null);
       setSimResult(await simulatePrediction(t, v));
-    } catch {
+    } catch (err) {
+      if (isAuthExpiredError(err)) {
+        triggerAutoLogout();
+        return;
+      }
       setNotice("Server đang khởi động lại, vui lòng thử lại sau vài giây.");
     } finally {
       setSimLoading(false);
@@ -405,6 +470,37 @@ export default function DashboardScreen() {
             {status}
           </Text>
         </View>
+      </View>
+
+      {/* USER & ROLE BAR */}
+      <View style={styles.userBar}>
+        <View style={styles.userBarLeft}>
+          <Text style={styles.userName} numberOfLines={1}>
+            {user.full_name}
+          </Text>
+          <View
+            style={[
+              styles.roleBadge,
+              isAdmin ? styles.roleBadgeAdmin : styles.roleBadgeStaff,
+            ]}
+          >
+            <Text
+              style={[
+                styles.roleBadgeText,
+                isAdmin ? styles.roleBadgeTextAdmin : styles.roleBadgeTextStaff,
+              ]}
+            >
+              {isAdmin ? "QUẢN TRỊ VIÊN" : "NHÂN VIÊN"}
+            </Text>
+          </View>
+        </View>
+        <TouchableOpacity
+          style={styles.logoutBtn}
+          onPress={confirmLogout}
+          activeOpacity={0.75}
+        >
+          <Text style={styles.logoutBtnText}>Đăng xuất</Text>
+        </TouchableOpacity>
       </View>
 
       {notice ? (
@@ -602,12 +698,19 @@ export default function DashboardScreen() {
                 </View>
                 <Switch
                   value={relayOn}
-                  disabled={submitting}
+                  disabled={!isAdmin || submitting}
                   onValueChange={handleRelayToggle}
                   trackColor={{ false: "#cbd5e1", true: "#2563eb" }}
                   thumbColor="#ffffff"
                 />
               </View>
+              {!isAdmin ? (
+                <View style={styles.lockNoticeBox}>
+                  <Text style={styles.lockNoticeText}>
+                    Chỉ tài khoản Admin mới có quyền đóng/ngắt Relay
+                  </Text>
+                </View>
+              ) : null}
             </View>
 
             {/* EXPLAINABLE AI (TREESHAP) */}
@@ -749,18 +852,40 @@ export default function DashboardScreen() {
             </View>
 
             {/* SECTION 2 (TAB 2): BẢO TRÌ & KHÔI PHỤC RELAY */}
-            <Text style={styles.sectionTitle}>2. Xác nhận bảo trì & Khôi phục Relay</Text>
+            <View style={styles.rowBetween}>
+              <Text style={styles.sectionTitle}>2. Xác nhận bảo trì & Khôi phục Relay</Text>
+              {!isAdmin ? (
+                <View style={styles.adminOnlyBadge}>
+                  <Text style={styles.adminOnlyBadgeText}>Chỉ quyền Admin</Text>
+                </View>
+              ) : null}
+            </View>
             <View style={styles.card}>
+              {!isAdmin ? (
+                <View style={styles.lockNoticeBox}>
+                  <Text style={styles.lockNoticeText}>
+                    Tài khoản Nhân viên chỉ có quyền xem. Chỉ tài khoản Admin mới có quyền xác nhận bảo trì và đóng/ngắt Relay.
+                  </Text>
+                </View>
+              ) : null}
               <TextInput
-                style={styles.input}
-                placeholder="Nhập ghi chú kiểm tra / bảo trì thiết bị..."
+                style={[styles.input, !isAdmin && styles.inputDisabled]}
+                placeholder={
+                  isAdmin
+                    ? "Nhập ghi chú kiểm tra / bảo trì thiết bị..."
+                    : "Bị khóa đối với tài khoản Nhân viên"
+                }
                 placeholderTextColor="#94a3b8"
                 value={note}
                 onChangeText={setNote}
+                editable={isAdmin}
               />
               <TouchableOpacity
-                style={[styles.btnPrimary, submitting && styles.disabled]}
-                disabled={submitting}
+                style={[
+                  styles.btnPrimary,
+                  (!isAdmin || submitting) && styles.disabled,
+                ]}
+                disabled={!isAdmin || submitting}
                 onPress={handleAckMaintenance}
               >
                 <Text style={styles.btnText}>
@@ -776,11 +901,7 @@ export default function DashboardScreen() {
               </Text>
               <TouchableOpacity
                 style={styles.csvBtn}
-                onPress={() =>
-                  Linking.openURL(
-                    `${API_BASE_URL}/export/csv?device_id=${encodeURIComponent(DEFAULT_DEVICE_ID)}`
-                  )
-                }
+                onPress={() => Linking.openURL(getExportCsvUrl(DEFAULT_DEVICE_ID))}
               >
                 <Text style={styles.csvBtnText}>Xuất CSV</Text>
               </TouchableOpacity>
@@ -1019,6 +1140,101 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   statusPillText: { fontWeight: "800", fontSize: 11 },
+
+  userBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: "#f8fafc",
+    borderBottomWidth: 1,
+    borderBottomColor: "#e2e8f0",
+    gap: 10,
+  },
+  userBarLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  userName: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#0f172a",
+    flexShrink: 1,
+  },
+  roleBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  roleBadgeAdmin: {
+    backgroundColor: "#1d4ed8",
+    borderColor: "#1d4ed8",
+  },
+  roleBadgeStaff: {
+    backgroundColor: "#fffbeb",
+    borderColor: "#fcd34d",
+  },
+  roleBadgeText: {
+    fontSize: 9.5,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
+  roleBadgeTextAdmin: {
+    color: "#ffffff",
+  },
+  roleBadgeTextStaff: {
+    color: "#b45309",
+  },
+  logoutBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
+    borderRadius: 999,
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#cbd5e1",
+  },
+  logoutBtnText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#475569",
+  },
+
+  lockNoticeBox: {
+    backgroundColor: "#fffbeb",
+    borderWidth: 1,
+    borderColor: "#fde68a",
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  lockNoticeText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: "#92400e",
+    lineHeight: 16.5,
+  },
+  adminOnlyBadge: {
+    backgroundColor: "#fffbeb",
+    borderWidth: 1,
+    borderColor: "#fcd34d",
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  adminOnlyBadgeText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: "#b45309",
+  },
+  inputDisabled: {
+    backgroundColor: "#f1f5f9",
+    color: "#94a3b8",
+    borderColor: "#e2e8f0",
+  },
 
   noticeBar: {
     backgroundColor: "#eff6ff",
