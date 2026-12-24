@@ -835,7 +835,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
                   <View style={styles.heroMetaCol}>
                     <View style={styles.rowBetween}>
                       <Text style={styles.heroCardTitle} numberOfLines={1}>
-                        Sức khỏe động cơ
+                        HEALTH INDEX
                       </Text>
                       <View
                         style={[
@@ -1060,9 +1060,9 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
                   </View>
                 ) : null}
 
-                {/* 1. GIẢ LẬP DỰ ĐOÁN (WHAT-IF) */}
+                {/* 1. GIẢ LẬP DỰ ĐOÁN AI */}
                 <View style={styles.bentoCard}>
-                  <Text style={styles.cardTitle}>Giả lập dự đoán (What-If)</Text>
+                  <Text style={styles.cardTitle}>Giả lập dự đoán AI</Text>
 
                   <View style={styles.presetRow}>
                     <TouchableOpacity
