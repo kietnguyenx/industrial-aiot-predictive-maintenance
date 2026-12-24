@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -79,6 +79,16 @@ class SimulateOut(BaseModel):
 class LoginIn(BaseModel):
     username: str = Field(..., min_length=1, max_length=50)
     password: str = Field(..., min_length=1, max_length=128)
+
+
+class RegisterIn(BaseModel):
+    username: str
+    password: str
+    full_name: str
+
+
+class UserRoleUpdateIn(BaseModel):
+    role: Literal["admin", "staff"]
 
 
 class UserOut(BaseModel):

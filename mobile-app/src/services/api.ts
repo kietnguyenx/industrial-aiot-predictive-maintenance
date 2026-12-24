@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
+  AdminUserItem,
   AlertItem,
   AuthUser,
   ControlRelayRequest,
@@ -7,6 +8,7 @@ import {
   SimulateResult,
   TelemetryLatest,
   TelemetryPoint,
+  UserRole,
 } from "../types/telemetry";
 import { DEFAULT_DEVICE_ID, MOCK_ALERTS, MOCK_HISTORY, MOCK_LATEST } from "./mockData";
 
@@ -63,6 +65,12 @@ async function extractErrorDetail(res: Response): Promise<string | null> {
     if (typeof data?.detail === "string" && data.detail.trim()) {
       return data.detail.trim();
     }
+    if (Array.isArray(data?.detail) && data.detail.length > 0) {
+      const first = data.detail[0];
+      if (typeof first?.msg === "string" && first.msg.trim()) {
+        return first.msg.replace(/^Value error,\s*/i, "").trim();
+      }
+    }
     if (typeof data?.message === "string" && data.message.trim()) {
       return data.message.trim();
     }
@@ -102,6 +110,14 @@ function buildAuthHeaders(
     headers.Authorization = `Bearer ${token}`;
   }
   return headers;
+}
+
+async function persistSession(token: string, user: AuthUser): Promise<void> {
+  inMemoryToken = token;
+  await AsyncStorage.multiSet([
+    [AUTH_TOKEN_KEY, token],
+    [AUTH_USER_KEY, JSON.stringify(user)],
+  ]);
 }
 
 async function handleProtectedResponse<T>(
@@ -167,11 +183,54 @@ export async function login(username: string, password: string): Promise<LoginRe
   }
 
   const data: LoginResponse = await res.json();
-  inMemoryToken = data.access_token;
-  await AsyncStorage.multiSet([
-    [AUTH_TOKEN_KEY, data.access_token],
-    [AUTH_USER_KEY, JSON.stringify(data.user)],
-  ]);
+  await persistSession(data.access_token, data.user);
+  return data;
+}
+
+export async function registerAccount(
+  username: string,
+  password: string,
+  fullName: string
+): Promise<LoginResponse> {
+  const res = await fetchWithTimeout(
+    `${API_BASE_URL}/auth/register`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: username.trim().toLowerCase(),
+        password,
+        full_name: fullName.trim(),
+      }),
+    },
+    25000
+  );
+
+  if (!res.ok) {
+    const detail = await extractErrorDetail(res);
+    if (res.status === 409) {
+      throw new ApiError(
+        detail || "Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.",
+        "HTTP_ERROR",
+        409
+      );
+    }
+    if (res.status === 400 || res.status === 422) {
+      throw new ApiError(
+        detail || "Thông tin đăng ký chưa hợp lệ. Vui lòng kiểm tra lại.",
+        "HTTP_ERROR",
+        res.status
+      );
+    }
+    throw new ApiError(
+      detail || `Đăng ký thất bại (HTTP ${res.status}). Vui lòng thử lại.`,
+      "HTTP_ERROR",
+      res.status
+    );
+  }
+
+  const data: LoginResponse = await res.json();
+  await persistSession(data.access_token, data.user);
   return data;
 }
 
@@ -198,6 +257,32 @@ export async function fetchCurrentUser(token?: string): Promise<AuthUser> {
     // Non-fatal cache write failure
   }
   return user;
+}
+
+export async function getUsers(): Promise<AdminUserItem[]> {
+  const res = await fetchWithTimeout(`${API_BASE_URL}/auth/users`, {
+    method: "GET",
+    headers: buildAuthHeaders(),
+  });
+  return handleProtectedResponse<AdminUserItem[]>(res, "GET /auth/users");
+}
+
+export async function updateUserRole(
+  userId: number,
+  role: UserRole
+): Promise<AdminUserItem> {
+  const res = await fetchWithTimeout(
+    `${API_BASE_URL}/auth/users/${encodeURIComponent(String(userId))}/role`,
+    {
+      method: "PATCH",
+      headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ role }),
+    }
+  );
+  return handleProtectedResponse<AdminUserItem>(
+    res,
+    `PATCH /auth/users/${userId}/role`
+  );
 }
 
 export async function loadStoredSession(): Promise<StoredSession | null> {

@@ -465,6 +465,216 @@ class TestAuthAndRBAC(unittest.TestCase):
             401,
         )
 
+    # 9. Public registration enforces staff role, PBKDF2 hashing, validation & 409 duplicate check
+    def test_09_register_account_validation_and_rbac(self):
+        # Extra role="admin" in body MUST be ignored; user must be created as "staff"
+        reg_res = self.client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "  KySu.Moi_01  ",
+                "password": "Password123",
+                "full_name": "  Nguyễn Văn Kỹ Sư  ",
+                "role": "admin",
+            },
+        )
+        self.assertEqual(reg_res.status_code, 201)
+        body = reg_res.json()
+        self.assertEqual(body["token_type"], "bearer")
+        self.assertEqual(body["expires_in"], 86400)
+        self.assertTrue(body["access_token"].count(".") == 2)
+        self.assertEqual(body["user"]["username"], "kysu.moi_01")
+        self.assertEqual(body["user"]["full_name"], "Nguyễn Văn Kỹ Sư")
+        self.assertEqual(body["user"]["role"], "staff")
+
+        # Verify password hash in DB uses PBKDF2-HMAC-SHA256
+        db = _TestingSessionLocal()
+        try:
+            db_user = db.query(User).filter(User.username == "kysu.moi_01").first()
+            self.assertIsNotNone(db_user)
+            self.assertEqual(db_user.role, "staff")
+            self.assertTrue(db_user.is_active)
+            self.assertTrue(db_user.password_hash.startswith("pbkdf2_sha256$260000$"))
+            self.assertTrue(verify_password("Password123", db_user.password_hash))
+        finally:
+            db.close()
+
+        # New user can immediately read telemetry & export CSV, but gets 403 on relay control
+        new_token = body["access_token"]
+        headers = self._auth_header(new_token)
+        self.assertEqual(
+            self.client.get("/api/v1/telemetry/latest", headers=headers).status_code, 200
+        )
+        self.assertEqual(
+            self.client.get(f"/api/v1/export/csv?token={new_token}").status_code, 200
+        )
+        relay_res = self.client.post(
+            "/api/v1/control/relay",
+            headers=headers,
+            json={"device_id": "motor_01", "relay_command": False, "note": "Thử tắt"},
+        )
+        self.assertEqual(relay_res.status_code, 403)
+        self.assertEqual(relay_res.json()["detail"], ADMIN_ONLY_DETAIL)
+
+        # Duplicate username (case-insensitive) -> 409 Conflict
+        dup_res = self.client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "KYSU.MOI_01",
+                "password": "AnotherPassword123",
+                "full_name": "Người Trùng Tên",
+            },
+        )
+        self.assertEqual(dup_res.status_code, 409)
+        self.assertEqual(
+            dup_res.json()["detail"],
+            "Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.",
+        )
+
+        # Duplicate against seeded admin -> 409 Conflict
+        dup_admin = self.client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "Admin",
+                "password": "AnotherPassword123",
+                "full_name": "Fake Admin",
+            },
+        )
+        self.assertEqual(dup_admin.status_code, 409)
+
+        # Validation failures -> 400
+        # Short password (< 6)
+        short_pw = self.client.post(
+            "/api/v1/auth/register",
+            json={"username": "valid_user", "password": "12345", "full_name": "Valid Name"},
+        )
+        self.assertIn(short_pw.status_code, (400, 422))
+
+        # Invalid username chars (spaces/special chars)
+        bad_user = self.client.post(
+            "/api/v1/auth/register",
+            json={"username": "bad user!", "password": "Password123", "full_name": "Valid Name"},
+        )
+        self.assertIn(bad_user.status_code, (400, 422))
+
+        # Short username (< 3)
+        short_user = self.client.post(
+            "/api/v1/auth/register",
+            json={"username": "ab", "password": "Password123", "full_name": "Valid Name"},
+        )
+        self.assertIn(short_user.status_code, (400, 422))
+
+        # Short full_name (< 2)
+        short_name = self.client.post(
+            "/api/v1/auth/register",
+            json={"username": "valid_user2", "password": "Password123", "full_name": "A"},
+        )
+        self.assertIn(short_name.status_code, (400, 422))
+
+    # 10. Admin role management PATCH /api/v1/auth/users/{id}/role
+    def test_10_admin_update_user_role(self):
+        admin_login = self._login("admin", "Admin@123").json()
+        admin_id = admin_login["user"]["id"]
+        admin_headers = self._auth_header(admin_login["access_token"])
+
+        staff_token = self._login("nhanvien", "Staff@123").json()["access_token"]
+        staff_headers = self._auth_header(staff_token)
+
+        # Register a fresh staff account to promote
+        reg = self.client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "promo_target",
+                "password": "Password123",
+                "full_name": "Kỹ thuật viên nâng quyền",
+            },
+        )
+        self.assertEqual(reg.status_code, 201)
+        target_id = reg.json()["user"]["id"]
+        target_token = reg.json()["access_token"]
+        target_headers = self._auth_header(target_token)
+
+        # Staff attempting PATCH role -> 403
+        staff_patch = self.client.patch(
+            f"/api/v1/auth/users/{target_id}/role",
+            headers=staff_headers,
+            json={"role": "admin"},
+        )
+        self.assertEqual(staff_patch.status_code, 403)
+
+        # Unauthenticated PATCH role -> 401
+        self.assertEqual(
+            self.client.patch(
+                f"/api/v1/auth/users/{target_id}/role",
+                json={"role": "admin"},
+            ).status_code,
+            401,
+        )
+
+        # Admin cannot self-demote -> 400
+        self_demote = self.client.patch(
+            f"/api/v1/auth/users/{admin_id}/role",
+            headers=admin_headers,
+            json={"role": "staff"},
+        )
+        self.assertEqual(self_demote.status_code, 400)
+        self.assertEqual(
+            self_demote.json()["detail"],
+            "Không thể tự hạ quyền tài khoản đang đăng nhập.",
+        )
+
+        # Missing user id -> 404
+        missing_res = self.client.patch(
+            "/api/v1/auth/users/999999/role",
+            headers=admin_headers,
+            json={"role": "admin"},
+        )
+        self.assertEqual(missing_res.status_code, 404)
+        self.assertEqual(missing_res.json()["detail"], "Không tìm thấy tài khoản.")
+
+        # Admin promotes promo_target to admin -> 200
+        promote_res = self.client.patch(
+            f"/api/v1/auth/users/{target_id}/role",
+            headers=admin_headers,
+            json={"role": "admin"},
+        )
+        self.assertEqual(promote_res.status_code, 200)
+        promoted_body = promote_res.json()
+        self.assertEqual(promoted_body["id"], target_id)
+        self.assertEqual(promoted_body["role"], "admin")
+        self.assertNotIn("password_hash", promoted_body)
+
+        # Promoted user can now control relay -> 200 with [promo_target] audit note
+        relay_ok = self.client.post(
+            "/api/v1/control/relay",
+            headers=target_headers,
+            json={
+                "device_id": "motor_01",
+                "relay_command": True,
+                "note": "Admin mới xác nhận bảo trì",
+            },
+        )
+        self.assertEqual(relay_ok.status_code, 200)
+        self.assertEqual(relay_ok.json()["operated_by"], "promo_target")
+        self.assertEqual(
+            relay_ok.json()["note"], "[promo_target] Admin mới xác nhận bảo trì"
+        )
+
+        # Admin demotes promo_target back to staff -> 200 and relay access immediately revoked (403)
+        demote_res = self.client.patch(
+            f"/api/v1/auth/users/{target_id}/role",
+            headers=admin_headers,
+            json={"role": "staff"},
+        )
+        self.assertEqual(demote_res.status_code, 200)
+        self.assertEqual(demote_res.json()["role"], "staff")
+
+        relay_revoked = self.client.post(
+            "/api/v1/control/relay",
+            headers=target_headers,
+            json={"device_id": "motor_01", "relay_command": False, "note": "Sau hạ quyền"},
+        )
+        self.assertEqual(relay_revoked.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

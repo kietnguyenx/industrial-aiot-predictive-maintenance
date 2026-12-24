@@ -16,6 +16,15 @@ export interface LoginResponse {
   user: AuthUser;
 }
 
+export interface AdminUserItem {
+  id: number;
+  username: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface TelemetryLatest {
   device_id: string;
   temperature: number;

@@ -4,6 +4,7 @@ import hmac
 import io
 import json
 import os
+import re
 import smtplib
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,8 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .auth import (
@@ -28,6 +31,7 @@ from .auth import (
     get_current_user,
     get_current_user_or_query,
     get_jwt_expire_seconds,
+    hash_password,
     require_admin,
     seed_default_users,
     verify_password,
@@ -43,6 +47,8 @@ from .schemas import (
     SimulateIn,
     SimulateOut,
     LoginIn,
+    RegisterIn,
+    UserRoleUpdateIn,
     LoginOut,
     UserOut,
     UserAdminOut,
@@ -181,11 +187,14 @@ def health_check():
     return {"status": "ok"}
 
 
+USERNAME_PATTERN = re.compile(r"^[a-z0-9_.-]+$")
+
+
 # AUTH API 1: Đăng nhập nhận JWT (public)
 @app.post("/api/v1/auth/login", response_model=LoginOut)
 def login(credentials: LoginIn, db: Session = Depends(get_db)):
-    username = credentials.username.strip()
-    user = db.query(User).filter(User.username == username).first()
+    username = credentials.username.strip().lower()
+    user = db.query(User).filter(func.lower(User.username) == username).first()
     if not user or not verify_password(credentials.password, user.password_hash):
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS_DETAIL)
     if not user.is_active:
@@ -202,6 +211,74 @@ def login(credentials: LoginIn, db: Session = Depends(get_db)):
             username=user.username,
             full_name=user.full_name,
             role=user.role,
+        ),
+    )
+
+
+# AUTH API 1B: Đăng ký tài khoản mới (public — luôn mặc định role="staff")
+@app.post("/api/v1/auth/register", response_model=LoginOut, status_code=201)
+def register(payload: RegisterIn, db: Session = Depends(get_db)):
+    username = payload.username.strip().lower()
+    full_name = payload.full_name.strip()
+    password = payload.password
+
+    if len(username) < 3 or len(username) > 30 or not USERNAME_PATTERN.match(username):
+        raise HTTPException(
+            status_code=400,
+            detail="Tên đăng nhập phải từ 3–30 ký tự, chỉ gồm chữ thường, số và _, ., -.",
+        )
+    if len(password) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Mật khẩu phải có ít nhất 6 ký tự.",
+        )
+    if len(password) > 128:
+        raise HTTPException(
+            status_code=400,
+            detail="Mật khẩu không được vượt quá 128 ký tự.",
+        )
+    if len(full_name) < 2 or len(full_name) > 80:
+        raise HTTPException(
+            status_code=400,
+            detail="Họ và tên phải từ 2–80 ký tự.",
+        )
+
+    existing = db.query(User).filter(func.lower(User.username) == username).first()
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.",
+        )
+
+    new_user = User(
+        username=username,
+        password_hash=hash_password(password),
+        full_name=full_name,
+        role="staff",
+        is_active=True,
+    )
+    db.add(new_user)
+    try:
+        db.commit()
+        db.refresh(new_user)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.",
+        )
+
+    expires_in = get_jwt_expire_seconds()
+    access_token = create_access_token(new_user, expires_in=expires_in)
+    return LoginOut(
+        access_token=access_token,
+        token_type="bearer",
+        expires_in=expires_in,
+        user=UserOut(
+            id=new_user.id,
+            username=new_user.username,
+            full_name=new_user.full_name,
+            role=new_user.role,
         ),
     )
 
@@ -235,6 +312,37 @@ def list_users(
         )
         for u in users
     ]
+
+
+# AUTH API 4: Cập nhật quyền tài khoản (chỉ Admin, chặn tự hạ quyền)
+@app.patch("/api/v1/auth/users/{user_id}/role", response_model=UserAdminOut)
+def update_user_role(
+    user_id: int,
+    payload: UserRoleUpdateIn,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if user_id == current_user.id and payload.role != "admin":
+        raise HTTPException(
+            status_code=400,
+            detail="Không thể tự hạ quyền tài khoản đang đăng nhập.",
+        )
+
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản.")
+
+    target_user.role = payload.role
+    db.commit()
+    db.refresh(target_user)
+    return UserAdminOut(
+        id=target_user.id,
+        username=target_user.username,
+        full_name=target_user.full_name,
+        role=target_user.role,
+        is_active=target_user.is_active,
+        created_at=target_user.created_at,
+    )
 
 
 # API 1: Wokwi ESP32 gửi dữ liệu cảm biến lên

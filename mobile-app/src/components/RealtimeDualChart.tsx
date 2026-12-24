@@ -251,12 +251,7 @@ export default function RealtimeDualChart({
           </View>
           <View style={styles.titleTextWrap}>
             <Text style={styles.title} numberOfLines={1}>
-              Nhiệt độ & Độ rung
-            </Text>
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {series.length > 0
-                ? `${series.length} mẫu gần nhất · 2s/lần`
-                : "Đang chờ dữ liệu ESP32..."}
+              Biểu đồ thời gian thực
             </Text>
           </View>
         </View>
@@ -335,7 +330,7 @@ export default function RealtimeDualChart({
                   y1={y}
                   x2={plotWidth}
                   y2={y}
-                  stroke="#e2e8f0"
+                  stroke="#eef2f6"
                   strokeWidth={1}
                 />
               );
@@ -529,18 +524,15 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "#10b981",
   },
-  title: { fontSize: 14, fontWeight: "700", color: "#0f172a" },
-  subtitle: { fontSize: 11, color: "#64748b", marginTop: 1 },
+  title: { fontSize: 14.5, fontWeight: "700", color: "#0f172a" },
 
   segment: {
     flexDirection: "row",
-    backgroundColor: "#f1f5f9",
-    borderRadius: 9,
-    padding: 2,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
+    backgroundColor: "#F3F5F9",
+    borderRadius: 10,
+    padding: 3,
   },
-  segBtn: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7 },
+  segBtn: { paddingHorizontal: 9, paddingVertical: 4.5, borderRadius: 8 },
   segActive: { backgroundColor: "#ffffff" },
   segText: { fontSize: 11, color: "#64748b", fontWeight: "600" },
   segTextActive: { color: "#0f172a", fontWeight: "700" },
@@ -585,10 +577,8 @@ const styles = StyleSheet.create({
     flex: 1,
     height: PLOT_HEIGHT,
     overflow: "hidden",
-    backgroundColor: "#fafcff",
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: "#eef2f6",
+    backgroundColor: "#F9FBFF",
+    borderRadius: 12,
   },
   animatedPlot: {
     width: "100%",

@@ -1,6 +1,14 @@
 import { StatusBar } from "expo-status-bar";
-import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import DashboardScreen from "./src/screens/DashboardScreen";
 import LoginScreen from "./src/screens/LoginScreen";
 import {
@@ -15,6 +23,9 @@ export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
+
+  const transitionOpacity = useRef(new Animated.Value(0)).current;
+  const transitionY = useRef(new Animated.Value(16)).current;
 
   useEffect(() => {
     let mounted = true;
@@ -44,8 +55,6 @@ export default function App() {
               setLoginNotice("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
             }
           } else if (stored.user) {
-            // Backend may be cold-starting on Render or temporarily offline;
-            // allow cached session into Dashboard where polling handles reconnect/401.
             if (mounted) {
               setUser(stored.user);
               setLoginNotice(null);
@@ -72,6 +81,28 @@ export default function App() {
     };
   }, []);
 
+  const authViewKey = bootstrapping ? "boot" : user ? `dash-${user.id}` : "login";
+
+  useEffect(() => {
+    if (bootstrapping) return;
+    transitionOpacity.setValue(0);
+    transitionY.setValue(16);
+    Animated.parallel([
+      Animated.timing(transitionOpacity, {
+        toValue: 1,
+        duration: 300,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(transitionY, {
+        toValue: 0,
+        duration: 300,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [authViewKey, bootstrapping, transitionOpacity, transitionY]);
+
   const handleLoginSuccess = useCallback((loggedInUser: AuthUser) => {
     setLoginNotice(null);
     setUser(loggedInUser);
@@ -84,32 +115,52 @@ export default function App() {
   }, []);
 
   return (
-    <>
+    <View style={styles.root}>
       {bootstrapping ? (
         <SafeAreaView style={styles.bootContainer}>
           <View style={styles.bootInner}>
-            <ActivityIndicator size="large" color="#1d4ed8" />
+            <ActivityIndicator size="large" color="#38bdf8" />
             <Text style={styles.bootTitle}>AIoT Guard</Text>
             <Text style={styles.bootText}>Đang kiểm tra phiên đăng nhập...</Text>
           </View>
         </SafeAreaView>
-      ) : user ? (
-        <DashboardScreen user={user} onLogout={handleLogout} />
       ) : (
-        <LoginScreen
-          onLoginSuccess={handleLoginSuccess}
-          initialMessage={loginNotice}
-        />
+        <Animated.View
+          style={[
+            styles.screenWrap,
+            {
+              opacity: transitionOpacity,
+              transform: [{ translateY: transitionY }],
+            },
+          ]}
+        >
+          {user ? (
+            <DashboardScreen user={user} onLogout={handleLogout} />
+          ) : (
+            <LoginScreen
+              onLoginSuccess={handleLoginSuccess}
+              initialMessage={loginNotice}
+            />
+          )}
+        </Animated.View>
       )}
-      <StatusBar style="dark" />
-    </>
+      <StatusBar style="light" />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: "#0B1630",
+  },
+  screenWrap: {
+    flex: 1,
+    backgroundColor: "#F3F5F9",
+  },
   bootContainer: {
     flex: 1,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#0B1630",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -118,14 +169,14 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   bootTitle: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: "800",
-    color: "#0f172a",
+    color: "#ffffff",
     marginTop: 4,
   },
   bootText: {
     fontSize: 13,
-    color: "#64748b",
+    color: "#94a3b8",
     fontWeight: "500",
   },
 });

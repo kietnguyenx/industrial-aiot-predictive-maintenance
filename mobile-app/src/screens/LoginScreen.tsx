@@ -1,10 +1,10 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -19,17 +19,21 @@ import Svg, {
   Rect,
   Stop,
 } from "react-native-svg";
-import { login } from "../services/api";
+import { login, registerAccount } from "../services/api";
 import { AuthUser } from "../types/telemetry";
+
+type AuthMode = "login" | "register";
 
 interface LoginScreenProps {
   onLoginSuccess: (user: AuthUser) => void;
   initialMessage?: string | null;
 }
 
-function AIoTGuardLogoLarge() {
+const USERNAME_REGEX = /^[a-z0-9_.-]{3,30}$/;
+
+function AIoTGuardLogoHero() {
   return (
-    <Svg width={68} height={68} viewBox="0 0 44 44">
+    <Svg width={64} height={64} viewBox="0 0 44 44">
       <Defs>
         <SvgLinearGradient id="loginLogoGrad8" x1="0" y1="0" x2="1" y2="1">
           <Stop offset="0%" stopColor="#1d4ed8" />
@@ -66,45 +70,125 @@ export default function LoginScreen({
   onLoginSuccess,
   initialMessage = null,
 }: LoginScreenProps) {
+  const [mode, setMode] = useState<AuthMode>("login");
+  const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [passwordSelection, setPasswordSelection] = useState<
+    { start: number; end: number } | undefined
+  >(undefined);
+  const [confirmSelection, setConfirmSelection] = useState<
+    { start: number; end: number } | undefined
+  >(undefined);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialMessage);
 
+  const usernameInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const passwordInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const confirmInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
-  const handleLogin = async () => {
+  useEffect(() => {
+    if (passwordSelection === undefined) return;
+    const frame = requestAnimationFrame(() => {
+      setPasswordSelection(undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [passwordSelection]);
+
+  useEffect(() => {
+    if (confirmSelection === undefined) return;
+    const frame = requestAnimationFrame(() => {
+      setConfirmSelection(undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [confirmSelection]);
+
+  const handleTogglePassword = () => {
+    const pwdEnd = password.length;
+    const confirmEnd = confirmPassword.length;
+    setShowPassword((prev) => !prev);
+    setPasswordSelection({ start: pwdEnd, end: pwdEnd });
+    if (mode === "register") {
+      setConfirmSelection({ start: confirmEnd, end: confirmEnd });
+    }
+  };
+
+  const handleModeSwitch = (nextMode: AuthMode) => {
+    if (nextMode === mode || submitting) return;
+    setMode(nextMode);
+    setError(null);
+  };
+
+  const handleSubmit = async () => {
     const trimmedUser = username.trim();
-    if (!trimmedUser || !password) {
-      setError("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.");
+
+    if (mode === "login") {
+      if (!trimmedUser || !password) {
+        setError("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.");
+        return;
+      }
+
+      setSubmitting(true);
+      setError(null);
+      try {
+        const response = await login(trimmedUser, password);
+        onLoginSuccess(response.user);
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : "Không thể đăng nhập lúc này. Vui lòng thử lại.";
+        setError(msg);
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    const trimmedName = fullName.trim();
+    const normalizedUser = trimmedUser.toLowerCase();
+
+    if (trimmedName.length < 2 || trimmedName.length > 80) {
+      setError("Họ và tên phải có từ 2 đến 80 ký tự.");
+      return;
+    }
+    if (!USERNAME_REGEX.test(normalizedUser)) {
+      setError(
+        "Tên đăng nhập gồm 3–30 ký tự (chữ thường, số, _, ., -)."
+      );
+      return;
+    }
+    if (password.length < 6) {
+      setError("Mật khẩu phải có tối thiểu 6 ký tự.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Mật khẩu xác nhận không khớp.");
       return;
     }
 
     setSubmitting(true);
     setError(null);
     try {
-      const response = await login(trimmedUser, password);
+      const response = await registerAccount(normalizedUser, password, trimmedName);
       onLoginSuccess(response.user);
     } catch (err) {
       const msg =
         err instanceof Error && err.message
           ? err.message
-          : "Không thể đăng nhập lúc này. Vui lòng thử lại.";
+          : "Không thể tạo tài khoản lúc này. Vui lòng thử lại.";
       setError(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleQuickFill = (demoUser: string, demoPass: string) => {
-    setUsername(demoUser);
-    setPassword(demoPass);
-    setError(null);
-  };
+  const isRegister = mode === "register";
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.root}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -114,293 +198,439 @@ export default function LoginScreen({
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          bounces={false}
         >
-          {/* BRAND HEADER */}
-          <View style={styles.brandBlock}>
-            <View style={styles.logoWrap}>
-              <AIoTGuardLogoLarge />
-            </View>
-            <Text style={styles.brandTitle}>AIoT Guard</Text>
-            <Text style={styles.brandSubtitle}>
-              Hệ thống giám sát &amp; bảo trì dự đoán
-            </Text>
-          </View>
+          {/* SEAMLESS CURVED NAVY TOP HERO */}
+          <View style={styles.heroWrap}>
+            <Svg
+              width="100%"
+              height="100%"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              style={StyleSheet.absoluteFill}
+            >
+              <Defs>
+                <SvgLinearGradient id="loginHeroGrad" x1="0" y1="0" x2="0.35" y2="1">
+                  <Stop offset="0%" stopColor="#0B1630" />
+                  <Stop offset="55%" stopColor="#132859" />
+                  <Stop offset="100%" stopColor="#1D4ED8" />
+                </SvgLinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100" height="100" fill="url(#loginHeroGrad)" />
+            </Svg>
 
-          {/* LOGIN FORM CARD */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.cardTitle}>Đăng nhập hệ thống</Text>
-              <Text style={styles.cardCaption}>
-                Xác thực quyền vận hành thiết bị công nghiệp
+            <View style={styles.heroContent}>
+              <View style={styles.logoFrame}>
+                <AIoTGuardLogoHero />
+              </View>
+              <Text style={styles.brandTitle}>AIoT Guard</Text>
+              <Text style={styles.brandSubtitle}>
+                Bảo trì dự đoán thiết bị công nghiệp
               </Text>
             </View>
+          </View>
 
-            {error ? (
-              <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{error}</Text>
-              </View>
-            ) : null}
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.inputLabel}>Tên đăng nhập</Text>
-              <TextInput
-                style={styles.input}
-                value={username}
-                onChangeText={(text) => {
-                  setUsername(text);
-                  if (error) setError(null);
-                }}
-                placeholder="Nhập tên đăng nhập"
-                placeholderTextColor="#94a3b8"
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="next"
-                editable={!submitting}
-                onSubmitEditing={() => passwordInputRef.current?.focus()}
-              />
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.inputLabel}>Mật khẩu</Text>
-              <View style={styles.passwordWrap}>
-                <TextInput
-                  ref={passwordInputRef}
-                  style={styles.passwordInput}
-                  value={password}
-                  onChangeText={(text) => {
-                    setPassword(text);
-                    if (error) setError(null);
-                  }}
-                  placeholder="Nhập mật khẩu"
-                  placeholderTextColor="#94a3b8"
-                  secureTextEntry={!showPassword}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="done"
-                  editable={!submitting}
-                  onSubmitEditing={handleLogin}
-                />
+          {/* FLOATING BORDERLESS BENTO CARD */}
+          <View style={styles.cardWrap}>
+            <View style={styles.card}>
+              {/* SEGMENTED TOGGLE: ĐĂNG NHẬP | ĐĂNG KÝ */}
+              <View style={styles.segmentWrap}>
                 <TouchableOpacity
-                  style={styles.toggleBtn}
-                  onPress={() => setShowPassword((prev) => !prev)}
+                  style={[styles.segBtn, !isRegister && styles.segBtnActive]}
+                  onPress={() => handleModeSwitch("login")}
                   disabled={submitting}
-                  activeOpacity={0.7}
+                  activeOpacity={0.8}
                 >
-                  <Text style={styles.toggleBtnText}>
-                    {showPassword ? "Ẩn" : "Hiện"}
+                  <Text style={[styles.segText, !isRegister && styles.segTextActive]}>
+                    Đăng nhập
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.segBtn, isRegister && styles.segBtnActive]}
+                  onPress={() => handleModeSwitch("register")}
+                  disabled={submitting}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.segText, isRegister && styles.segTextActive]}>
+                    Đăng ký
                   </Text>
                 </TouchableOpacity>
               </View>
-            </View>
 
-            <TouchableOpacity
-              style={[styles.btnPrimary, submitting && styles.disabled]}
-              onPress={handleLogin}
-              disabled={submitting}
-              activeOpacity={0.85}
-            >
-              {submitting ? (
-                <View style={styles.btnLoadingRow}>
-                  <ActivityIndicator size="small" color="#ffffff" />
-                  <Text style={styles.btnText}>Đang đăng nhập...</Text>
+              {error ? (
+                <View style={styles.errorBox}>
+                  <Text style={styles.errorText}>{error}</Text>
                 </View>
-              ) : (
-                <Text style={styles.btnText}>Đăng nhập</Text>
-              )}
-            </TouchableOpacity>
-          </View>
+              ) : null}
 
-          {/* QUICK DEMO ACCOUNTS */}
-          <View style={styles.demoSection}>
-            <View style={styles.demoHeaderRow}>
-              <Text style={styles.demoTitle}>Tài khoản demo nhanh</Text>
-              <Text style={styles.demoHint}>Chạm để tự động điền</Text>
-            </View>
+              {isRegister ? (
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.inputLabel}>Họ và tên</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={fullName}
+                    onChangeText={(text) => {
+                      setFullName(text);
+                      if (error) setError(null);
+                    }}
+                    placeholder="Nguyễn Văn A"
+                    placeholderTextColor="#94a3b8"
+                    autoCapitalize="words"
+                    autoCorrect={false}
+                    returnKeyType="next"
+                    editable={!submitting}
+                    onSubmitEditing={() => usernameInputRef.current?.focus()}
+                  />
+                </View>
+              ) : null}
 
-            <TouchableOpacity
-              style={[styles.demoCard, styles.demoCardAdmin]}
-              onPress={() => handleQuickFill("admin", "Admin@123")}
-              disabled={submitting}
-              activeOpacity={0.75}
-            >
-              <View style={styles.demoCardTop}>
-                <Text style={styles.demoRoleTitle}>Quản trị viên (Admin)</Text>
-                <View style={styles.badgeAdmin}>
-                  <Text style={styles.badgeAdminText}>ADMIN</Text>
+              <View style={styles.fieldGroup}>
+                <Text style={styles.inputLabel}>Tên đăng nhập</Text>
+                <TextInput
+                  ref={usernameInputRef}
+                  style={styles.input}
+                  value={username}
+                  onChangeText={(text) => {
+                    setUsername(text);
+                    if (error) setError(null);
+                  }}
+                  placeholder={isRegister ? "3–30 ký tự (vd: ky_su_01)" : "Nhập tên đăng nhập"}
+                  placeholderTextColor="#94a3b8"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  textContentType="none"
+                  returnKeyType="next"
+                  editable={!submitting}
+                  onSubmitEditing={() => passwordInputRef.current?.focus()}
+                />
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={styles.inputLabel}>Mật khẩu</Text>
+                <View style={styles.passwordWrap}>
+                  <TextInput
+                    ref={passwordInputRef}
+                    style={styles.passwordInput}
+                    value={password}
+                    onChangeText={(text) => {
+                      setPassword(text);
+                      if (passwordSelection !== undefined) {
+                        setPasswordSelection(undefined);
+                      }
+                      if (error) setError(null);
+                    }}
+                    onSelectionChange={() => {
+                      if (passwordSelection !== undefined) {
+                        setPasswordSelection(undefined);
+                      }
+                    }}
+                    selection={passwordSelection}
+                    placeholder={isRegister ? "Tối thiểu 6 ký tự" : "Nhập mật khẩu"}
+                    placeholderTextColor="#94a3b8"
+                    secureTextEntry={!showPassword}
+                    textContentType="none"
+                    autoComplete="off"
+                    importantForAutofill="no"
+                    spellCheck={false}
+                    clearTextOnFocus={false}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType={isRegister ? "next" : "done"}
+                    editable={!submitting}
+                    onSubmitEditing={() => {
+                      if (isRegister) {
+                        confirmInputRef.current?.focus();
+                      } else {
+                        handleSubmit();
+                      }
+                    }}
+                  />
+                  <TouchableOpacity
+                    style={styles.toggleBtn}
+                    onPress={handleTogglePassword}
+                    disabled={submitting}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                  >
+                    <Text style={styles.toggleBtnText}>
+                      {showPassword ? "Ẩn" : "Hiện"}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
-              <Text style={styles.demoCredText}>admin / Admin@123</Text>
-              <Text style={styles.demoDesc}>
-                Toàn quyền giám sát &amp; đóng/ngắt Relay
-              </Text>
-            </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.demoCard, styles.demoCardStaff]}
-              onPress={() => handleQuickFill("nhanvien", "Staff@123")}
-              disabled={submitting}
-              activeOpacity={0.75}
-            >
-              <View style={styles.demoCardTop}>
-                <Text style={styles.demoRoleTitle}>Nhân viên vận hành</Text>
-                <View style={styles.badgeStaff}>
-                  <Text style={styles.badgeStaffText}>STAFF</Text>
-                </View>
-              </View>
-              <Text style={styles.demoCredText}>nhanvien / Staff@123</Text>
-              <Text style={styles.demoDesc}>
-                Chỉ xem giám sát, AI &amp; xuất báo cáo
-              </Text>
-            </TouchableOpacity>
+              {isRegister ? (
+                <>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.inputLabel}>Xác nhận mật khẩu</Text>
+                    <View style={styles.passwordWrap}>
+                      <TextInput
+                        ref={confirmInputRef}
+                        style={styles.passwordInput}
+                        value={confirmPassword}
+                        onChangeText={(text) => {
+                          setConfirmPassword(text);
+                          if (confirmSelection !== undefined) {
+                            setConfirmSelection(undefined);
+                          }
+                          if (error) setError(null);
+                        }}
+                        onSelectionChange={() => {
+                          if (confirmSelection !== undefined) {
+                            setConfirmSelection(undefined);
+                          }
+                        }}
+                        selection={confirmSelection}
+                        placeholder="Nhập lại mật khẩu"
+                        placeholderTextColor="#94a3b8"
+                        secureTextEntry={!showPassword}
+                        textContentType="none"
+                        autoComplete="off"
+                        importantForAutofill="no"
+                        spellCheck={false}
+                        clearTextOnFocus={false}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        returnKeyType="done"
+                        editable={!submitting}
+                        onSubmitEditing={handleSubmit}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.roleInfoBox}>
+                    <Text style={styles.roleInfoText}>
+                      Tài khoản mới mặc định có quyền Nhân viên (giám sát)
+                    </Text>
+                  </View>
+                </>
+              ) : null}
+
+              <TouchableOpacity
+                style={[styles.btnSubmit, submitting && styles.disabled]}
+                onPress={handleSubmit}
+                disabled={submitting}
+                activeOpacity={0.85}
+              >
+                {submitting ? (
+                  <View style={styles.btnLoadingRow}>
+                    <ActivityIndicator size="small" color="#ffffff" />
+                    <Text style={styles.btnText}>
+                      {isRegister ? "Đang đăng ký..." : "Đang đăng nhập..."}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={styles.btnText}>
+                    {isRegister ? "Tạo tài khoản" : "Đăng nhập"}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.footerText}>
+              AIoT Predictive Maintenance · JWT
+            </Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
-const cardShadow = Platform.select({
+const softShadow = Platform.select({
   ios: {
     shadowColor: "#0f172a",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 24,
   },
   android: {
-    elevation: 2,
+    elevation: 4,
+  },
+});
+
+const chipShadow = Platform.select({
+  ios: {
+    shadowColor: "#0f172a",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+  },
+  android: {
+    elevation: 1,
   },
 });
 
 const styles = StyleSheet.create({
-  safe: {
+  root: {
     flex: 1,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#F3F5F9",
   },
   flex: {
     flex: 1,
   },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: "center",
-    paddingHorizontal: 18,
-    paddingVertical: 24,
-    gap: 18,
+    paddingBottom: 28,
   },
 
-  brandBlock: {
-    alignItems: "center",
-    gap: 6,
+  heroWrap: {
+    overflow: "hidden",
+    borderBottomLeftRadius: 34,
+    borderBottomRightRadius: 34,
+    paddingTop:
+      Platform.OS === "ios"
+        ? 68
+        : (StatusBar.currentHeight ?? 24) + 28,
+    paddingBottom: 56,
+    paddingHorizontal: 24,
+    backgroundColor: "#0B1630",
   },
-  logoWrap: {
-    marginBottom: 4,
+  heroContent: {
+    alignItems: "center",
+    gap: 8,
+  },
+  logoFrame: {
     borderRadius: 18,
-    ...cardShadow,
+    padding: 4,
+    backgroundColor: "rgba(255,255,255,0.10)",
+    marginBottom: 4,
   },
   brandTitle: {
-    fontSize: 24,
+    fontSize: 25,
     fontWeight: "800",
-    color: "#0f172a",
-    letterSpacing: -0.3,
+    color: "#ffffff",
+    letterSpacing: -0.4,
   },
   brandSubtitle: {
     fontSize: 13,
-    fontWeight: "600",
-    color: "#64748b",
+    fontWeight: "500",
+    color: "rgba(226, 232, 240, 0.85)",
     textAlign: "center",
   },
 
+  cardWrap: {
+    marginTop: -28,
+    paddingHorizontal: 18,
+    gap: 18,
+  },
   card: {
     backgroundColor: "#ffffff",
-    borderRadius: 18,
-    padding: 18,
+    borderRadius: 24,
+    padding: 20,
     gap: 14,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-    ...cardShadow,
+    ...softShadow,
   },
-  cardHeader: {
-    gap: 3,
+
+  segmentWrap: {
+    flexDirection: "row",
+    backgroundColor: "#F3F5F9",
+    borderRadius: 14,
+    padding: 4,
+    gap: 4,
   },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#0f172a",
+  segBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  cardCaption: {
-    fontSize: 12,
+  segBtnActive: {
+    backgroundColor: "#ffffff",
+    ...chipShadow,
+  },
+  segText: {
+    fontSize: 13.5,
+    fontWeight: "600",
     color: "#64748b",
+  },
+  segTextActive: {
+    color: "#0F172A",
+    fontWeight: "800",
   },
 
   errorBox: {
-    backgroundColor: "#fef2f2",
-    borderWidth: 1,
-    borderColor: "#fca5a5",
-    borderRadius: 11,
-    paddingHorizontal: 12,
+    backgroundColor: "#FEF2F2",
+    borderRadius: 12,
+    paddingHorizontal: 13,
     paddingVertical: 10,
   },
   errorText: {
     fontSize: 12.5,
     fontWeight: "600",
-    color: "#dc2626",
+    color: "#DC2626",
     lineHeight: 18,
   },
 
   fieldGroup: {
-    gap: 5,
+    gap: 6,
   },
   inputLabel: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#334155",
+    color: "#475569",
+    paddingLeft: 2,
   },
   input: {
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 11,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
+    borderRadius: 13,
+    paddingHorizontal: 14,
+    paddingVertical: 12.5,
     fontSize: 14,
-    color: "#0f172a",
-    backgroundColor: "#f8fafc",
+    color: "#0F172A",
+    backgroundColor: "#F4F6FA",
   },
   passwordWrap: {
     flexDirection: "row",
     alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 11,
-    backgroundColor: "#f8fafc",
+    borderRadius: 13,
+    backgroundColor: "#F4F6FA",
   },
   passwordInput: {
     flex: 1,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 12.5,
     fontSize: 14,
-    color: "#0f172a",
+    color: "#0F172A",
   },
   toggleBtn: {
-    paddingHorizontal: 13,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     justifyContent: "center",
     alignItems: "center",
   },
   toggleBtnText: {
     fontSize: 12.5,
     fontWeight: "700",
-    color: "#1d4ed8",
+    color: "#1D4ED8",
   },
 
-  btnPrimary: {
-    backgroundColor: "#1d4ed8",
-    paddingVertical: 13,
+  roleInfoBox: {
+    backgroundColor: "#F4F6FA",
     borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  roleInfoText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+    textAlign: "center",
+    lineHeight: 17,
+  },
+
+  btnSubmit: {
+    backgroundColor: "#0F172A",
+    paddingVertical: 14,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 2,
+    marginTop: 4,
   },
   disabled: {
-    opacity: 0.65,
+    opacity: 0.6,
   },
   btnLoadingRow: {
     flexDirection: "row",
@@ -413,86 +643,11 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
   },
 
-  demoSection: {
-    gap: 9,
-  },
-  demoHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 2,
-  },
-  demoTitle: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: "#334155",
-  },
-  demoHint: {
+  footerText: {
     fontSize: 11.5,
-    color: "#64748b",
-    fontWeight: "500",
-  },
-  demoCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderWidth: 1,
-    gap: 4,
-    ...cardShadow,
-  },
-  demoCardAdmin: {
-    borderColor: "#bfdbfe",
-  },
-  demoCardStaff: {
-    borderColor: "#fde68a",
-  },
-  demoCardTop: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  demoRoleTitle: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    color: "#0f172a",
-  },
-  badgeAdmin: {
-    backgroundColor: "#eff6ff",
-    borderWidth: 1,
-    borderColor: "#bfdbfe",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  badgeAdminText: {
-    fontSize: 10,
-    fontWeight: "800",
-    color: "#1d4ed8",
-    letterSpacing: 0.4,
-  },
-  badgeStaff: {
-    backgroundColor: "#fffbeb",
-    borderWidth: 1,
-    borderColor: "#fcd34d",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  badgeStaffText: {
-    fontSize: 10,
-    fontWeight: "800",
-    color: "#b45309",
-    letterSpacing: 0.4,
-  },
-  demoCredText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#1d4ed8",
-  },
-  demoDesc: {
-    fontSize: 11.5,
-    color: "#64748b",
-    lineHeight: 16,
+    fontWeight: "600",
+    color: "#94a3b8",
+    textAlign: "center",
+    letterSpacing: 0.2,
   },
 });
