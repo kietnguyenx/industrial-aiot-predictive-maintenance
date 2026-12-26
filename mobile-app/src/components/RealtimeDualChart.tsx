@@ -16,6 +16,7 @@ import Svg, {
   Path,
   Stop,
 } from "react-native-svg";
+import { parseApiDate } from "../services/api";
 import { TelemetryPoint } from "../types/telemetry";
 
 type ChartViewMode = "both" | "temp" | "vib";
@@ -32,7 +33,7 @@ const TEMP_MAX = 90;
 const VIB_MIN = 0.0;
 const VIB_MAX = 2.5;
 const PLOT_HEIGHT = 178;
-const PAD_X = 8;
+const PAD_X = 12;
 const PAD_TOP = 14;
 const PAD_BOTTOM = 12;
 const INNER_HEIGHT = PLOT_HEIGHT - PAD_TOP - PAD_BOTTOM;
@@ -47,9 +48,8 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 function formatClock(iso?: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
+  const d = parseApiDate(iso);
+  if (!d) return "";
   return d.toLocaleTimeString("vi-VN", {
     hour: "2-digit",
     minute: "2-digit",
@@ -346,7 +346,7 @@ export default function RealtimeDualChart({
                 y2={dangerTempY}
                 stroke="rgba(239, 68, 68, 0.45)"
                 strokeWidth={1.2}
-                strokeDasharray="4,4"
+                strokeDasharray={[4, 4]}
               />
             ) : null}
           </Svg>

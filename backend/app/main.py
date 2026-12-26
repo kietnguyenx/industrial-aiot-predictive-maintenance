@@ -3,9 +3,12 @@ import csv
 import hmac
 import io
 import json
+import logging
+import math
 import os
 import re
 import smtplib
+import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
@@ -16,17 +19,22 @@ from fastapi import (
     Depends,
     Header,
     HTTPException,
+    Query,
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from .auth import (
+    DUMMY_PASSWORD_HASH,
     INVALID_CREDENTIALS_DETAIL,
+    _resolve_user_from_token,
     create_access_token,
     get_current_user,
     get_current_user_or_query,
@@ -35,6 +43,7 @@ from .auth import (
     require_admin,
     seed_default_users,
     verify_password,
+    warn_if_default_jwt_secret,
 )
 from .database import Base, SessionLocal, engine, get_db
 from .models import TelemetryLog, IncidentAlert, User
@@ -55,8 +64,7 @@ from .schemas import (
 )
 from .ml_service import PredictiveMaintenanceAI
 
-# Tự động tạo các bảng trên Neon PostgreSQL nếu chưa có & seed tài khoản mặc định
-Base.metadata.create_all(bind=engine)
+logger = logging.getLogger(__name__)
 
 
 def _seed_on_startup() -> None:
@@ -67,13 +75,28 @@ def _seed_on_startup() -> None:
         db.close()
 
 
-_seed_on_startup()
+def _init_db_with_retry(max_attempts: int = 3, delay_seconds: float = 1.0) -> None:
+    for attempt in range(1, max_attempts + 1):
+        try:
+            Base.metadata.create_all(bind=engine)
+            _seed_on_startup()
+            return
+        except OperationalError as exc:
+            if attempt >= max_attempts:
+                raise
+            logger.warning(
+                "Transient DB error during startup (attempt %d/%d): %s",
+                attempt,
+                max_attempts,
+                exc,
+            )
+            time.sleep(delay_seconds)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    _seed_on_startup()
+    warn_if_default_jwt_secret()
+    _init_db_with_retry()
     yield
 
 
@@ -84,11 +107,31 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Mở CORS để Mobile App (Expo) và Web gọi thoải mái
+
+def _sanitize_validation_obj(obj):
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_validation_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_validation_obj(v) for v in obj]
+    return obj
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(_request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": jsonable_encoder(_sanitize_validation_obj(exc.errors()))},
+    )
+
+# Mở CORS an toàn (không dùng allow_credentials=True với wildcard vì xác thực qua Bearer Header)
+_raw_cors_origins = os.getenv("CORS_ALLOW_ORIGINS", "*").strip()
+_cors_origins = [o.strip() for o in _raw_cors_origins.split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -128,23 +171,26 @@ def send_gmail_alert(device_id: str, temp: float, vib: float, score: int, rec: s
 
     # Ưu tiên 1: Gửi qua HTTPS Port 443 (Google Apps Script) — Không bị Render Free chặn SMTP
     if webhook_url and receivers:
-        try:
-            payload = json.dumps({
-                "to": ", ".join(receivers),
-                "subject": subject,
-                "body": body,
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                webhook_url,
-                data=payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                print(f"✅ Đã gửi Gmail cảnh báo qua HTTPS Webhook ({resp.status}) tới: {receivers}")
-            return
-        except Exception as e:
-            print(f"❌ Lỗi gửi Gmail Webhook: {e}")
+        if not webhook_url.startswith("https://"):
+            logger.warning("Bỏ qua GMAIL_WEBHOOK_URL không sử dụng giao thức HTTPS.")
+        else:
+            try:
+                payload = json.dumps({
+                    "to": ", ".join(receivers),
+                    "subject": subject,
+                    "body": body,
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    webhook_url,
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    print(f"✅ Đã gửi Gmail cảnh báo qua HTTPS Webhook ({resp.status}) tới: {receivers}")
+                return
+            except Exception as e:
+                print(f"❌ Lỗi gửi Gmail Webhook: {e}")
 
     # Ưu tiên 2: Fallback Gmail SMTP (dùng khi chạy local trên máy tính cá nhân)
     if not gmail_user or not gmail_pass or not receivers:
@@ -195,9 +241,11 @@ USERNAME_PATTERN = re.compile(r"^[a-z0-9_.-]+$")
 def login(credentials: LoginIn, db: Session = Depends(get_db)):
     username = credentials.username.strip().lower()
     user = db.query(User).filter(func.lower(User.username) == username).first()
-    if not user or not verify_password(credentials.password, user.password_hash):
+    if not user:
+        # Chạy dummy PBKDF2 để thời gian phản hồi đồng nhất, tránh timing user enumeration
+        verify_password(credentials.password, DUMMY_PASSWORD_HASH)
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS_DETAIL)
-    if not user.is_active:
+    if not verify_password(credentials.password, user.password_hash) or not user.is_active:
         raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS_DETAIL)
 
     expires_in = get_jwt_expire_seconds()
@@ -361,7 +409,13 @@ async def receive_telemetry(
             raise HTTPException(status_code=401, detail="Invalid device API key.")
     dev = data.device_id
     if dev not in relay_states:
-        relay_states[dev] = True
+        last_log = (
+            db.query(TelemetryLog)
+            .filter(TelemetryLog.device_id == dev)
+            .order_by(TelemetryLog.created_at.desc(), TelemetryLog.id.desc())
+            .first()
+        )
+        relay_states[dev] = last_log.relay_state if last_log is not None else True
         danger_streak[dev] = 0
         alert_email_sent[dev] = False
 
@@ -459,7 +513,7 @@ async def receive_telemetry(
 # API 2: Mobile App lấy thông số mới nhất (kèm phân tích Dual-Model AI & XAI)
 @app.get("/api/v1/telemetry/latest", response_model=TelemetryOut)
 def get_latest_telemetry(
-    device_id: str = "motor_01",
+    device_id: str = Query(default="motor_01", min_length=1, max_length=50),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
 ):
@@ -498,8 +552,8 @@ def get_latest_telemetry(
 # API 3: Mobile App lấy lịch sử vẽ biểu đồ (mặc định 30 điểm gần nhất)
 @app.get("/api/v1/telemetry/history", response_model=List[TelemetryOut])
 def get_telemetry_history(
-    device_id: str = "motor_01",
-    limit: int = 30,
+    device_id: str = Query(default="motor_01", min_length=1, max_length=50),
+    limit: int = Query(default=30, ge=1, le=500),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
 ):
@@ -529,8 +583,8 @@ def get_telemetry_history(
 # API 4: Mobile App xem nhật ký sự cố
 @app.get("/api/v1/alerts", response_model=List[AlertOut])
 def get_alerts(
-    device_id: str = "motor_01",
-    limit: int = 30,
+    device_id: str = Query(default="motor_01", min_length=1, max_length=50),
+    limit: int = Query(default=50, ge=1, le=500),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
 ):
@@ -612,11 +666,20 @@ def simulate_prediction(
     )
 
 
+def _sanitize_csv_cell(value: Optional[str]) -> str:
+    """Chống CSV Formula Injection trong Excel khi chuỗi bắt đầu bằng =, +, -, @, tab, CR."""
+    if not value:
+        return ""
+    if value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 # API 7: Xuất báo cáo lịch sử vận hành ra file CSV (mở chuẩn tiếng Việt trên Excel)
 @app.get("/api/v1/export/csv")
 def export_telemetry_csv(
-    device_id: str = "motor_01",
-    limit: int = 500,
+    device_id: str = Query(default="motor_01", min_length=1, max_length=50),
+    limit: int = Query(default=1000, ge=1, le=5000),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user_or_query),
 ):
@@ -636,12 +699,19 @@ def export_telemetry_csv(
     ])
     for l in logs:
         writer.writerow([
-            l.id, l.device_id, l.temperature, l.vibration_rms,
-            l.health_score, l.status, "ON" if l.relay_state else "OFF",
-            l.recommendation, l.created_at.isoformat() if l.created_at else ""
+            l.id,
+            _sanitize_csv_cell(l.device_id),
+            l.temperature,
+            l.vibration_rms,
+            l.health_score,
+            _sanitize_csv_cell(l.status),
+            "ON" if l.relay_state else "OFF",
+            _sanitize_csv_cell(l.recommendation),
+            l.created_at.isoformat() if l.created_at else "",
         ])
     output.seek(0)
-    filename = f"{device_id}_telemetry_report.csv"
+    safe_device_id = re.sub(r"[^a-zA-Z0-9_.-]", "_", device_id).strip("._") or "device"
+    filename = f"{safe_device_id}_telemetry_report.csv"
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv; charset=utf-8",
@@ -649,14 +719,39 @@ def export_telemetry_csv(
     )
 
 
-# WebSocket Real-time cho Mobile App
+# WebSocket Real-time cho Mobile App (bắt buộc xác thực JWT qua ?token= hoặc Authorization header)
 @app.websocket("/ws/telemetry")
-async def websocket_endpoint(websocket: WebSocket):
+async def websocket_endpoint(
+    websocket: WebSocket,
+    token: Optional[str] = Query(default=None),
+):
+    raw_token = token
+    if not raw_token:
+        auth_header = websocket.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            raw_token = auth_header[7:].strip()
+
+    db_provider = app.dependency_overrides.get(get_db, get_db)
+    db_gen = db_provider()
+    try:
+        db = next(db_gen)
+        _resolve_user_from_token(raw_token, db)
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+    finally:
+        try:
+            db_gen.close()
+        except Exception:
+            pass
+
     await websocket.accept()
     active_websockets.append(websocket)
     try:
         while True:
             await websocket.receive_text()
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
         if websocket in active_websockets:
             active_websockets.remove(websocket)

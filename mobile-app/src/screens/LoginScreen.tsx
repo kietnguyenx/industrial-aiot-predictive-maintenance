@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView,
   LayoutChangeEvent,
   Platform,
+  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -86,6 +87,12 @@ export default function LoginScreen({
   >(undefined);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialMessage);
+
+  useEffect(() => {
+    if (initialMessage) {
+      setError(initialMessage);
+    }
+  }, [initialMessage]);
   const [heroSize, setHeroSize] = useState(() => ({
     width: Math.ceil(Dimensions.get("window").width),
     height: 280,
@@ -211,6 +218,7 @@ export default function LoginScreen({
           style={styles.flex}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
           showsVerticalScrollIndicator={false}
           bounces={false}
         >
@@ -240,15 +248,17 @@ export default function LoginScreen({
               />
             </Svg>
 
-            <View style={styles.heroContent}>
-              <View style={styles.logoFrame}>
-                <AIoTGuardLogoHero />
+            <SafeAreaView>
+              <View style={styles.heroContent}>
+                <View style={styles.logoFrame}>
+                  <AIoTGuardLogoHero />
+                </View>
+                <Text style={styles.brandTitle}>AIoT Guard</Text>
+                <Text style={styles.brandSubtitle}>
+                  Bảo trì dự đoán thiết bị công nghiệp
+                </Text>
               </View>
-              <Text style={styles.brandTitle}>AIoT Guard</Text>
-              <Text style={styles.brandSubtitle}>
-                Bảo trì dự đoán thiết bị công nghiệp
-              </Text>
-            </View>
+            </SafeAreaView>
           </View>
 
           {/* FLOATING BORDERLESS BENTO CARD */}
@@ -494,7 +504,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    paddingBottom: 28,
+    paddingBottom: 44,
   },
 
   heroWrap: {
@@ -504,7 +514,7 @@ const styles = StyleSheet.create({
     paddingTop:
       Platform.OS === "android"
         ? (StatusBar.currentHeight ?? 24) + 10
-        : 68,
+        : 14,
     paddingBottom: 56,
     paddingHorizontal: 24,
     backgroundColor: "#0B1630",
@@ -513,7 +523,7 @@ const styles = StyleSheet.create({
   },
   heroContent: {
     alignItems: "center",
-    paddingTop: Platform.OS === "android" ? 14 : 0,
+    paddingTop: Platform.OS === "android" ? 14 : 12,
     gap: 8,
   },
   logoFrame: {

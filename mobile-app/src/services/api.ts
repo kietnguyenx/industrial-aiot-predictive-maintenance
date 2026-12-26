@@ -17,6 +17,18 @@ export const USE_MOCK = false;
 
 const AUTH_TOKEN_KEY = "@aiot_guard_auth_token";
 const AUTH_USER_KEY = "@aiot_guard_auth_user";
+const NAIVE_ISO_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+
+export function parseApiDate(iso?: string): Date | null {
+  if (!iso) return null;
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const normalized = NAIVE_ISO_RE.test(trimmed)
+    ? `${trimmed.replace(" ", "T")}Z`
+    : trimmed;
+  const d = new Date(normalized);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 
 export type ApiErrorCode = "AUTH_EXPIRED" | "FORBIDDEN" | "NETWORK" | "HTTP_ERROR";
 
@@ -163,7 +175,7 @@ export async function login(username: string, password: string): Promise<LoginRe
         password,
       }),
     },
-    25000
+    35000
   );
 
   if (!res.ok) {
@@ -203,7 +215,7 @@ export async function registerAccount(
         full_name: fullName.trim(),
       }),
     },
-    25000
+    35000
   );
 
   if (!res.ok) {

@@ -8,6 +8,7 @@
 **/__pycache__
 **/*.pyc
 **/.env
+backend/tests
 mobile-app
 wokwi-esp32
 ml-model/data

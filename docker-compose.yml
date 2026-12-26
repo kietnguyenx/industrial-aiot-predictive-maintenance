@@ -30,6 +30,13 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql://aiot_user:aiot_password@db:5432/aiot_pdm}
       MODEL_PATH: ../ml-model/models/dual_model_bundle.joblib
       PORT: 8000
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
+      JWT_EXPIRE_SECONDS: ${JWT_EXPIRE_SECONDS:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_STAFF_PASSWORD: ${SEED_STAFF_PASSWORD:-}
+      DEVICE_API_KEY: ${DEVICE_API_KEY:-}
+      GMAIL_WEBHOOK_URL: ${GMAIL_WEBHOOK_URL:-}
+      ALERT_RECEIVER_EMAIL: ${ALERT_RECEIVER_EMAIL:-}
     ports:
       - "8000:8000"
 

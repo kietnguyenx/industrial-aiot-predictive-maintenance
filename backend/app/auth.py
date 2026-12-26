@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
@@ -14,10 +15,15 @@ from sqlalchemy.orm import Session
 from .database import get_db
 from .models import User
 
+logger = logging.getLogger(__name__)
+
 PBKDF2_ALGORITHM = "pbkdf2_sha256"
 PBKDF2_ITERATIONS = 260_000
 DEFAULT_JWT_SECRET = "aiot-pdm-jwt-secret-change-in-prod-2026"
 DEFAULT_JWT_EXPIRE_SECONDS = 86400
+DUMMY_PASSWORD_HASH = (
+    f"{PBKDF2_ALGORITHM}${PBKDF2_ITERATIONS}${'00' * 16}${'00' * 32}"
+)
 
 ADMIN_ONLY_DETAIL = (
     "Chỉ tài khoản Quản trị viên (Admin) mới có quyền điều khiển Relay và xác nhận bảo trì."
@@ -30,6 +36,14 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 def get_jwt_secret() -> str:
     return os.getenv("JWT_SECRET_KEY", "").strip() or DEFAULT_JWT_SECRET
+
+
+def warn_if_default_jwt_secret() -> None:
+    if not os.getenv("JWT_SECRET_KEY", "").strip():
+        logger.warning(
+            "SECURITY WARNING: JWT_SECRET_KEY is not set; falling back to default development secret. "
+            "Configure a strong random JWT_SECRET_KEY environment variable in production."
+        )
 
 
 def get_jwt_expire_seconds() -> int:

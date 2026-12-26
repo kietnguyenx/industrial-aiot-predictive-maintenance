@@ -22,10 +22,15 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install backend dependencies
-        run: pip install -r backend/requirements.txt
+        run: |
+          pip install -r backend/requirements.txt
+          pip install httpx
 
       - name: Syntax check Python files
         run: python -m compileall -q backend/app
+
+      - name: Run Backend Auth & RBAC unit tests
+        run: python -m unittest discover -s backend/tests -p "test_*.py" -v
 
       - name: Smoke test Dual-Model AI (XGBoost + Isolation Forest + TreeSHAP)
         working-directory: backend

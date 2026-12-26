@@ -23,6 +23,7 @@ export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [needsUserSync, setNeedsUserSync] = useState(false);
 
   const transitionOpacity = useRef(new Animated.Value(0)).current;
   const transitionY = useRef(new Animated.Value(16)).current;
@@ -45,6 +46,7 @@ export default function App() {
           const verifiedUser = await fetchCurrentUser(stored.token);
           if (mounted) {
             setUser(verifiedUser);
+            setNeedsUserSync(false);
             setLoginNotice(null);
           }
         } catch (err) {
@@ -52,16 +54,19 @@ export default function App() {
             await clearStoredSession();
             if (mounted) {
               setUser(null);
+              setNeedsUserSync(false);
               setLoginNotice("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
             }
           } else if (stored.user) {
             if (mounted) {
               setUser(stored.user);
+              setNeedsUserSync(true);
               setLoginNotice(null);
             }
           } else {
             if (mounted) {
               setUser(null);
+              setNeedsUserSync(false);
               setLoginNotice(
                 "Máy chủ đang khởi động lại hoặc mất kết nối. Vui lòng đăng nhập lại."
               );
@@ -105,11 +110,19 @@ export default function App() {
 
   const handleLoginSuccess = useCallback((loggedInUser: AuthUser) => {
     setLoginNotice(null);
+    setNeedsUserSync(false);
     setUser(loggedInUser);
   }, []);
 
-  const handleLogout = useCallback(() => {
+  const handleSyncUser = useCallback((freshUser: AuthUser) => {
+    setUser(freshUser);
+    setNeedsUserSync(false);
+  }, []);
+
+  const handleLogout = useCallback((reason?: string) => {
     clearStoredSession().finally(() => {
+      setLoginNotice(reason ?? null);
+      setNeedsUserSync(false);
       setUser(null);
     });
   }, []);
@@ -135,7 +148,12 @@ export default function App() {
           ]}
         >
           {user ? (
-            <DashboardScreen user={user} onLogout={handleLogout} />
+            <DashboardScreen
+              user={user}
+              onLogout={handleLogout}
+              needsUserSync={needsUserSync}
+              onSyncUser={handleSyncUser}
+            />
           ) : (
             <LoginScreen
               onLoginSuccess={handleLoginSuccess}

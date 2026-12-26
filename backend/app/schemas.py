@@ -5,9 +5,13 @@ from pydantic import BaseModel, Field
 
 # API 1: Request từ Wokwi ESP32 gửi lên
 class TelemetryIn(BaseModel):
-    device_id: str = Field(default="motor_01")
-    temperature: float = Field(..., description="Nhiệt độ (°C)")
-    vibration_rms: float = Field(..., ge=0.0, description="Độ rung RMS (g)")
+    device_id: str = Field(default="motor_01", min_length=1, max_length=50)
+    temperature: float = Field(
+        ..., ge=-50.0, le=500.0, allow_inf_nan=False, description="Nhiệt độ (°C)"
+    )
+    vibration_rms: float = Field(
+        ..., ge=0.0, le=50.0, allow_inf_nan=False, description="Độ rung RMS (g)"
+    )
 
 
 # API 1: Response trả ngay về cho ESP32
@@ -52,15 +56,21 @@ class AlertOut(BaseModel):
 
 # API 5: Request điều khiển Relay / Xác nhận bảo trì từ App
 class RelayControlIn(BaseModel):
-    device_id: str = Field(default="motor_01")
+    device_id: str = Field(default="motor_01", min_length=1, max_length=50)
     relay_command: bool
-    note: Optional[str] = "Đã kiểm tra và bảo trì thiết bị"
+    note: Optional[str] = Field(
+        default="Đã kiểm tra và bảo trì thiết bị", max_length=500
+    )
 
 
-# API 6: What-If AI Simulator (Dự đoán thử không ảnh hưởng thiết bị thật)
+# API 6: AI Simulator (Dự đoán thử không ảnh hưởng thiết bị thật)
 class SimulateIn(BaseModel):
-    temperature: float = Field(..., description="Nhiệt độ giả định (°C)")
-    vibration_rms: float = Field(..., ge=0.0, description="Độ rung giả định (g)")
+    temperature: float = Field(
+        ..., ge=-50.0, le=500.0, allow_inf_nan=False, description="Nhiệt độ giả định (°C)"
+    )
+    vibration_rms: float = Field(
+        ..., ge=0.0, le=50.0, allow_inf_nan=False, description="Độ rung giả định (g)"
+    )
 
 
 class SimulateOut(BaseModel):

@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -26,6 +27,7 @@ os.environ["DEVICE_API_KEY"] = ""
 
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from starlette.websockets import WebSocketDisconnect  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
@@ -38,8 +40,15 @@ from app.auth import (  # noqa: E402
     verify_password,
 )
 from app.database import Base, engine as app_engine, get_db  # noqa: E402
-from app.main import app  # noqa: E402
-from app.models import IncidentAlert, User  # noqa: E402
+from app.main import (  # noqa: E402
+    _sanitize_csv_cell,
+    active_websockets,
+    alert_email_sent,
+    app,
+    danger_streak,
+    relay_states,
+)
+from app.models import IncidentAlert, TelemetryLog, User  # noqa: E402
 
 # Use a SQLite engine with check_same_thread=False for multi-threaded TestClient calls
 _test_engine = create_engine(
@@ -74,12 +83,12 @@ class TestAuthAndRBAC(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         Base.metadata.create_all(bind=_test_engine)
-        db = _TestingSessionLocal()
-        try:
-            seed_default_users(db)
-        finally:
-            db.close()
-        cls.client = TestClient(app)
+        cls._client_cm = TestClient(app)
+        cls.client = cls._client_cm.__enter__()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._client_cm.__exit__(None, None, None)
 
     def _login(self, username: str, password: str):
         return self.client.post(
@@ -674,6 +683,196 @@ class TestAuthAndRBAC(unittest.TestCase):
             json={"device_id": "motor_01", "relay_command": False, "note": "Sau hạ quyền"},
         )
         self.assertEqual(relay_revoked.status_code, 403)
+
+    # 11. WebSocket /ws/telemetry enforces JWT auth (1008 on missing/invalid, accepts valid)
+    def test_11_websocket_telemetry_requires_jwt(self):
+        # Missing token -> rejected with 1008
+        with self.assertRaises(WebSocketDisconnect) as ctx_missing:
+            with self.client.websocket_connect("/ws/telemetry"):
+                pass
+        self.assertEqual(ctx_missing.exception.code, 1008)
+
+        # Invalid token -> rejected with 1008
+        with self.assertRaises(WebSocketDisconnect) as ctx_bad:
+            with self.client.websocket_connect("/ws/telemetry?token=bad.jwt.sig"):
+                pass
+        self.assertEqual(ctx_bad.exception.code, 1008)
+        self.assertEqual(len(active_websockets), 0)
+
+        # Valid token via ?token= -> accepted and cleaned up after disconnect
+        staff_token = self._login("nhanvien", "Staff@123").json()["access_token"]
+        with self.client.websocket_connect(f"/ws/telemetry?token={staff_token}") as ws:
+            self.assertEqual(len(active_websockets), 1)
+            res = self.client.post(
+                "/api/v1/telemetry",
+                json={"device_id": "motor_ws", "temperature": 34.0, "vibration_rms": 0.32},
+            )
+            self.assertEqual(res.status_code, 200)
+            msg = ws.receive_json()
+            self.assertEqual(msg["device_id"], "motor_ws")
+            self.assertEqual(msg["status"], "NORMAL")
+        for _ in range(25):
+            if len(active_websockets) == 0:
+                break
+            time.sleep(0.02)
+        self.assertEqual(len(active_websockets), 0)
+
+        # Valid token via Authorization header -> accepted and cleaned up
+        with self.client.websocket_connect(
+            "/ws/telemetry", headers=self._auth_header(staff_token)
+        ):
+            self.assertEqual(len(active_websockets), 1)
+        for _ in range(25):
+            if len(active_websockets) == 0:
+                break
+            time.sleep(0.02)
+        self.assertEqual(len(active_websockets), 0)
+
+    # 12. Query limit & sensor input bounds return 422
+    def test_12_input_and_query_bounds(self):
+        staff_token = self._login("nhanvien", "Staff@123").json()["access_token"]
+        headers = self._auth_header(staff_token)
+
+        # Query limits out of bounds -> 422
+        self.assertEqual(
+            self.client.get("/api/v1/telemetry/history?limit=99999", headers=headers).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.get("/api/v1/telemetry/history?limit=0", headers=headers).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.get("/api/v1/alerts?limit=99999", headers=headers).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.get("/api/v1/export/csv?limit=99999", headers=headers).status_code,
+            422,
+        )
+
+        # Telemetry out-of-bounds, NaN, and oversized device_id -> 422
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/telemetry",
+                json={"device_id": "motor_01", "temperature": 999.0, "vibration_rms": 0.4},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/telemetry",
+                json={"device_id": "motor_01", "temperature": -100.0, "vibration_rms": 0.4},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/telemetry",
+                json={"device_id": "motor_01", "temperature": 35.0, "vibration_rms": 60.0},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/telemetry",
+                json={"device_id": "x" * 51, "temperature": 35.0, "vibration_rms": 0.4},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/telemetry",
+                content='{"device_id":"motor_01","temperature":NaN,"vibration_rms":0.4}',
+                headers={"Content-Type": "application/json"},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/telemetry",
+                content='{"device_id":"motor_01","temperature":Infinity,"vibration_rms":0.4}',
+                headers={"Content-Type": "application/json"},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/predict/simulate",
+                headers=headers,
+                json={"temperature": 600.0, "vibration_rms": 0.5},
+            ).status_code,
+            422,
+        )
+
+    # 13. CSV formula injection escaping and safe Content-Disposition filename
+    def test_13_csv_formula_escaping_and_safe_filename(self):
+        self.assertEqual(_sanitize_csv_cell("=CMD|'/C calc'!A0"), "'=CMD|'/C calc'!A0")
+        self.assertEqual(_sanitize_csv_cell("+1+1"), "'+1+1")
+        self.assertEqual(_sanitize_csv_cell("-2+3"), "'-2+3")
+        self.assertEqual(_sanitize_csv_cell("@SUM(A1)"), "'@SUM(A1)")
+        self.assertEqual(_sanitize_csv_cell("\t=1"), "'\t=1")
+        self.assertEqual(_sanitize_csv_cell("motor_01"), "motor_01")
+
+        malicious_dev = '=CMD|"calc"!A0'
+        db = _TestingSessionLocal()
+        try:
+            db.add(
+                TelemetryLog(
+                    device_id=malicious_dev,
+                    temperature=42.5,
+                    vibration_rms=0.55,
+                    health_score=85,
+                    status="NORMAL",
+                    relay_state=True,
+                    recommendation="=HYPERLINK(\"http://evil\")",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        staff_token = self._login("nhanvien", "Staff@123").json()["access_token"]
+        res = self.client.get(
+            "/api/v1/export/csv",
+            params={"device_id": malicious_dev},
+            headers=self._auth_header(staff_token),
+        )
+        self.assertEqual(res.status_code, 200)
+        disposition = res.headers.get("content-disposition", "")
+        self.assertIn('filename="CMD__calc__A0_telemetry_report.csv"', disposition)
+        self.assertNotIn("=", disposition.split("filename=")[1])
+        self.assertIn("'=CMD|", res.text)
+        self.assertIn("'=HYPERLINK", res.text)
+
+    # 14. Relay state hydrates from DB after simulated Render restart (cache clear)
+    def test_14_relay_state_hydration_after_restart(self):
+        dev = "motor_restart_test"
+        # Two consecutive DANGER readings trip the relay OFF and persist relay_state=False in DB
+        res1 = self.client.post(
+            "/api/v1/telemetry",
+            json={"device_id": dev, "temperature": 90.0, "vibration_rms": 3.0},
+        )
+        self.assertEqual(res1.status_code, 200)
+        res2 = self.client.post(
+            "/api/v1/telemetry",
+            json={"device_id": dev, "temperature": 92.0, "vibration_rms": 3.2},
+        )
+        self.assertEqual(res2.status_code, 200)
+        self.assertFalse(res2.json()["relay_command"])
+
+        # Simulate process restart by clearing in-memory state dicts
+        relay_states.clear()
+        danger_streak.clear()
+        alert_email_sent.clear()
+
+        # Next NORMAL reading MUST hydrate relay_state=False from DB (never silently turn ON)
+        res3 = self.client.post(
+            "/api/v1/telemetry",
+            json={"device_id": dev, "temperature": 33.0, "vibration_rms": 0.3},
+        )
+        self.assertEqual(res3.status_code, 200)
+        self.assertFalse(res3.json()["relay_command"])
 
 
 if __name__ == "__main__":

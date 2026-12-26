@@ -5,6 +5,7 @@ import {
   Animated,
   Dimensions,
   Easing,
+  KeyboardAvoidingView,
   LayoutChangeEvent,
   Linking,
   Modal,
@@ -34,6 +35,7 @@ import RealtimeDualChart from "../components/RealtimeDualChart";
 import {
   ApiError,
   controlRelay,
+  fetchCurrentUser,
   getAlerts,
   getExportCsvUrl,
   getLatestTelemetry,
@@ -41,6 +43,7 @@ import {
   getUsers,
   isAuthExpiredError,
   isForbiddenError,
+  parseApiDate,
   simulatePrediction,
   updateUserRole,
 } from "../services/api";
@@ -58,7 +61,9 @@ import {
 
 interface DashboardScreenProps {
   user: AuthUser;
-  onLogout: () => void;
+  onLogout: (reason?: string) => void;
+  needsUserSync?: boolean;
+  onSyncUser?: (freshUser: AuthUser) => void;
 }
 
 type ActiveTab = "monitor" | "ai";
@@ -105,9 +110,8 @@ function sensorStatus(value: number | undefined, warnAt: number, dangerAt: numbe
 }
 
 function formatTime(iso?: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
+  const d = parseApiDate(iso);
+  if (!d) return "";
   return d.toLocaleTimeString("vi-VN", {
     hour: "2-digit",
     minute: "2-digit",
@@ -117,8 +121,8 @@ function formatTime(iso?: string): string {
 
 function formatDateTime(iso?: string): string {
   if (!iso) return "--";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  const d = parseApiDate(iso);
+  if (!d) return iso;
   return d.toLocaleString("vi-VN", {
     day: "2-digit",
     month: "2-digit",
@@ -309,7 +313,12 @@ function MiniSparkline({
   );
 }
 
-export default function DashboardScreen({ user, onLogout }: DashboardScreenProps) {
+export default function DashboardScreen({
+  user,
+  onLogout,
+  needsUserSync = false,
+  onSyncUser,
+}: DashboardScreenProps) {
   const isAdmin = user.role === "admin";
   const [activeTab, setActiveTab] = useState<ActiveTab>("monitor");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -319,6 +328,24 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
+
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const hasSyncedUserRef = useRef(false);
+  const pendingAfterAccountCloseRef = useRef<"users" | "logout" | null>(null);
+  const pendingAlertRef = useRef<AlertItem | null>(null);
+  const modalFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (modalFallbackTimerRef.current) {
+        clearTimeout(modalFallbackTimerRef.current);
+        modalFallbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [monitorHeroSize, setMonitorHeroSize] = useState(() => ({
     width: Math.ceil(Dimensions.get("window").width),
@@ -377,7 +404,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
   const triggerAutoLogout = useCallback(() => {
     if (logoutTriggeredRef.current) return;
     logoutTriggeredRef.current = true;
-    onLogout();
+    onLogout("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
   }, [onLogout]);
 
   const confirmLogout = useCallback(() => {
@@ -435,39 +462,68 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
     return () => loop.stop();
   }, [headerPulse]);
 
-  const loadAll = useCallback(async () => {
-    try {
-      const [latestData, historyData, alertData] = await Promise.all([
-        getLatestTelemetry(DEFAULT_DEVICE_ID),
-        getTelemetryHistory(DEFAULT_DEVICE_ID, 25),
-        getAlerts(DEFAULT_DEVICE_ID),
-      ]);
-      setLatest(latestData);
-      setHistory(historyData);
-      setAlerts(alertData);
-      setNotice(null);
-    } catch (err) {
-      if (isAuthExpiredError(err)) {
-        triggerAutoLogout();
-        return;
+  const loadAll = useCallback(
+    async (force = false) => {
+      if (inFlightRef.current && !force) return;
+      inFlightRef.current = true;
+      try {
+        const [latestData, historyData, alertData] = await Promise.all([
+          getLatestTelemetry(DEFAULT_DEVICE_ID),
+          getTelemetryHistory(DEFAULT_DEVICE_ID, 25),
+          getAlerts(DEFAULT_DEVICE_ID),
+        ]);
+        if (!mountedRef.current) return;
+        setLatest(latestData);
+        setHistory(historyData);
+        setAlerts(alertData);
+        setNotice(null);
+
+        if (needsUserSync && !hasSyncedUserRef.current && onSyncUser) {
+          hasSyncedUserRef.current = true;
+          fetchCurrentUser()
+            .then((freshUser) => {
+              if (mountedRef.current) {
+                onSyncUser(freshUser);
+              }
+            })
+            .catch((syncErr) => {
+              if (isAuthExpiredError(syncErr)) {
+                triggerAutoLogout();
+              } else {
+                hasSyncedUserRef.current = false;
+              }
+            });
+        }
+      } catch (err) {
+        if (!mountedRef.current) return;
+        if (isAuthExpiredError(err)) {
+          triggerAutoLogout();
+          return;
+        }
+        const isNotFound =
+          (err instanceof ApiError && err.status === 404) ||
+          (err instanceof Error && err.message.includes("404"));
+        setNotice(
+          isNotFound
+            ? "Đang chờ tín hiệu đầu tiên từ Wokwi ESP32..."
+            : "Đang kết nối lại máy chủ AI..."
+        );
+      } finally {
+        inFlightRef.current = false;
+        if (mountedRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-      const isNotFound =
-        (err instanceof ApiError && err.status === 404) ||
-        (err instanceof Error && err.message.includes("404"));
-      setNotice(
-        isNotFound
-          ? "Đang chờ tín hiệu đầu tiên từ Wokwi ESP32..."
-          : "Đang kết nối lại máy chủ AI..."
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [triggerAutoLogout]);
+    },
+    [needsUserSync, onSyncUser, triggerAutoLogout]
+  );
 
   useEffect(() => {
-    loadAll();
-    const timer = setInterval(loadAll, 2000);
+    loadAll(true);
+    const timer = setInterval(() => {
+      loadAll(false);
+    }, 2000);
     return () => clearInterval(timer);
   }, [loadAll]);
 
@@ -529,7 +585,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
         relay_state: nextState,
         note: note.trim() || (nextState ? "Bật nguồn thiết bị" : "Ngắt nguồn khẩn cấp"),
       });
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       if (isAuthExpiredError(err)) {
         triggerAutoLogout();
@@ -556,7 +612,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
         note: note.trim() || "Đã kiểm tra & bảo trì thiết bị",
       });
       setNote("");
-      await loadAll();
+      await loadAll(true);
     } catch (err) {
       if (isAuthExpiredError(err)) {
         triggerAutoLogout();
@@ -606,6 +662,54 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
     [history]
   );
 
+  const flushAccountCloseAction = useCallback(() => {
+    const action = pendingAfterAccountCloseRef.current;
+    if (!action || !mountedRef.current) return;
+    pendingAfterAccountCloseRef.current = null;
+    if (action === "users") {
+      setUsersModalOpen(true);
+      loadUsers();
+    } else if (action === "logout") {
+      confirmLogout();
+    }
+  }, [confirmLogout, loadUsers]);
+
+  const flushAllAlertsCloseAction = useCallback(() => {
+    const nextAlert = pendingAlertRef.current;
+    if (!nextAlert || !mountedRef.current) return;
+    pendingAlertRef.current = null;
+    setSelectedAlert(nextAlert);
+  }, []);
+
+  const scheduleAndroidModalFlush = useCallback((fn: () => void) => {
+    if (Platform.OS === "ios") return;
+    if (modalFallbackTimerRef.current) {
+      clearTimeout(modalFallbackTimerRef.current);
+    }
+    modalFallbackTimerRef.current = setTimeout(() => {
+      modalFallbackTimerRef.current = null;
+      fn();
+    }, 60);
+  }, []);
+
+  const openAlertFromAllModal = (item: AlertItem) => {
+    pendingAlertRef.current = item;
+    setAllAlertsOpen(false);
+    scheduleAndroidModalFlush(flushAllAlertsCloseAction);
+  };
+
+  const openUsersFromAccountSheet = () => {
+    pendingAfterAccountCloseRef.current = "users";
+    setAccountMenuOpen(false);
+    scheduleAndroidModalFlush(flushAccountCloseAction);
+  };
+
+  const requestLogoutFromAccountSheet = () => {
+    pendingAfterAccountCloseRef.current = "logout";
+    setAccountMenuOpen(false);
+    scheduleAndroidModalFlush(flushAccountCloseAction);
+  };
+
   if (loading && !latest && !notice) {
     return (
       <SafeAreaView style={styles.center}>
@@ -632,25 +736,13 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
     outputRange: [0.6, 0.15, 0],
   });
 
-  const latestMs = latest?.timestamp ? new Date(latest.timestamp).getTime() : NaN;
+  const parsedLatestDate = parseApiDate(latest?.timestamp);
+  const latestMs = parsedLatestDate ? parsedLatestDate.getTime() : NaN;
   const isDataFresh =
     !notice && !Number.isNaN(latestMs) && Math.abs(nowMs - latestMs) <= 15000;
 
   const deviceId = latest?.device_id ?? DEFAULT_DEVICE_ID;
   const visibleAlerts = alerts.slice(0, 4);
-
-  const openAlertFromAllModal = (item: AlertItem) => {
-    setAllAlertsOpen(false);
-    setTimeout(() => setSelectedAlert(item), 180);
-  };
-
-  const openUsersFromAccountSheet = () => {
-    setAccountMenuOpen(false);
-    setTimeout(() => {
-      setUsersModalOpen(true);
-      loadUsers();
-    }, 180);
-  };
 
   return (
     <View style={styles.root}>
@@ -687,12 +779,13 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
           </Svg>
         ) : null}
 
-        <View
-          style={[
-            styles.topBar,
-            activeTab === "ai" && styles.topBarTransparent,
-          ]}
-        >
+        <SafeAreaView>
+          <View
+            style={[
+              styles.topBar,
+              activeTab === "ai" && styles.topBarTransparent,
+            ]}
+          >
           {activeTab === "monitor" ? (
             <View style={styles.topBarLeft}>
               <AIoTGuardLogo size={34} />
@@ -769,35 +862,41 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
               {isAdmin ? "AD" : "NV"}
             </Text>
           </TouchableOpacity>
-        </View>
+          </View>
+        </SafeAreaView>
       </View>
 
-      {/* BODY WITH SMOOTH TAB TRANSITION */}
-      <Animated.View
-        style={[
-          styles.flex,
-          {
-            opacity: tabOpacity,
-            transform: [{ translateY: tabSlideY }],
-          },
-        ]}
+      {/* BODY WITH KEYBOARD AVOIDANCE & SMOOTH TAB TRANSITION */}
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={styles.scrollBody}
-          showsVerticalScrollIndicator={false}
-          bounces={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              tintColor="#ffffff"
-              onRefresh={() => {
-                setRefreshing(true);
-                loadAll();
-              }}
-            />
-          }
+        <Animated.View
+          style={[
+            styles.flex,
+            {
+              opacity: tabOpacity,
+              transform: [{ translateY: tabSlideY }],
+            },
+          ]}
         >
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={styles.scrollBody}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                tintColor="#ffffff"
+                onRefresh={() => {
+                  setRefreshing(true);
+                  loadAll(true);
+                }}
+              />
+            }
+          >
           {activeTab === "monitor" ? (
             <>
               {/* SEAMLESS CURVED NAVY HERO PANEL */}
@@ -1283,11 +1382,12 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
                 </View>
             </View>
           )}
-        </ScrollView>
-      </Animated.View>
+          </ScrollView>
+        </Animated.View>
+      </KeyboardAvoidingView>
 
       {/* FLOATING PILL BOTTOM BAR */}
-      <View style={styles.floatingBarSafe}>
+      <SafeAreaView style={styles.floatingBarSafe}>
         <View style={styles.floatingBarWrap}>
           <View style={styles.floatingPill}>
             <TouchableOpacity
@@ -1336,14 +1436,16 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </SafeAreaView>
 
       {/* CLEAN ACCOUNT BOTTOM SHEET */}
       <Modal
         visible={accountMenuOpen}
         transparent
+        statusBarTranslucent
         animationType="slide"
         onRequestClose={() => setAccountMenuOpen(false)}
+        onDismiss={flushAccountCloseAction}
       >
         <Pressable
           style={styles.modalBackdrop}
@@ -1441,10 +1543,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
 
               <TouchableOpacity
                 style={styles.sheetDangerBtn}
-                onPress={() => {
-                  setAccountMenuOpen(false);
-                  confirmLogout();
-                }}
+                onPress={requestLogoutFromAccountSheet}
                 activeOpacity={0.8}
               >
                 <Text style={styles.sheetDangerText}>Đăng xuất</Text>
@@ -1458,6 +1557,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
       <Modal
         visible={usersModalOpen}
         transparent
+        statusBarTranslucent
         animationType="slide"
         onRequestClose={() => setUsersModalOpen(false)}
       >
@@ -1485,6 +1585,13 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
             {usersError ? (
               <View style={styles.modalErrorBox}>
                 <Text style={styles.modalErrorText}>{usersError}</Text>
+                <TouchableOpacity
+                  style={styles.retryBtn}
+                  onPress={loadUsers}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.retryBtnText}>Thử lại</Text>
+                </TouchableOpacity>
               </View>
             ) : null}
 
@@ -1573,8 +1680,10 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
       <Modal
         visible={allAlertsOpen}
         transparent
+        statusBarTranslucent
         animationType="slide"
         onRequestClose={() => setAllAlertsOpen(false)}
+        onDismiss={flushAllAlertsCloseAction}
       >
         <Pressable
           style={styles.modalBackdrop}
@@ -1660,6 +1769,7 @@ export default function DashboardScreen({ user, onLogout }: DashboardScreenProps
       <Modal
         visible={Boolean(selectedAlert)}
         transparent
+        statusBarTranslucent
         animationType="slide"
         onRequestClose={() => setSelectedAlert(null)}
       >
@@ -1808,7 +1918,7 @@ const styles = StyleSheet.create({
     paddingTop:
       Platform.OS === "android"
         ? (StatusBar.currentHeight ?? 24) + 10
-        : 48,
+        : 0,
   },
   topBarSafeAi: {
     overflow: "hidden",
@@ -2229,7 +2339,7 @@ const styles = StyleSheet.create({
   floatingBarWrap: {
     paddingHorizontal: 16,
     paddingTop: 6,
-    paddingBottom: Platform.OS === "ios" ? 18 : 14,
+    paddingBottom: Platform.OS === "ios" ? 6 : 16,
   },
   floatingPill: {
     flexDirection: "row",
@@ -2412,12 +2522,32 @@ const styles = StyleSheet.create({
   closeChipText: { fontSize: 12, fontWeight: "700", color: "#334155" },
   allAlertsHeaderActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   modalErrorBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
     backgroundColor: "#FEF2F2",
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 9,
   },
-  modalErrorText: { fontSize: 12, fontWeight: "600", color: "#DC2626" },
+  modalErrorText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#DC2626",
+  },
+  retryBtn: {
+    backgroundColor: "#ffffff",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  retryBtnText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#DC2626",
+  },
   modalLoader: {
     flex: 1,
     alignItems: "center",
